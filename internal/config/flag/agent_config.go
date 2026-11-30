@@ -15,6 +15,8 @@ type AgentConfigFlag struct {
 	Key            string
 	RateLimit      int
 	CryptoKey      string
+	ConfigPath     string
+	explicit
 }
 
 // ParseAgentFlags обрабатывает аргументы командной строки для агента.
@@ -30,8 +32,9 @@ func ParseAgentFlags(args []string) (*AgentConfigFlag, error) {
 	fs.StringVar(&cfg.Key, "k", "", "ключ подписи HashSHA256")
 	fs.IntVar(&cfg.RateLimit, "l", 1, "предел одновременно исходящих запросов к серверу")
 	fs.StringVar(&cfg.CryptoKey, "crypto-key", "", "путь до файла с публичным ключом шифрования")
+	configPathVar(fs, &cfg.ConfigPath)
 	fs.Usage = func() {
-		fmt.Fprintf(os.Stderr, "Агент: %s -a=<адрес> -r=<сек> -p=<сек> -k=<ключ> -l=<число> -crypto-key=<путь>\n", os.Args[0])
+		fmt.Fprintf(os.Stderr, "Агент: %s -a=<адрес> -r=<сек> -p=<сек> -k=<ключ> -l=<число> -crypto-key=<путь> -c=<путь>\n", os.Args[0])
 		fs.PrintDefaults()
 	}
 
@@ -49,6 +52,7 @@ func ParseAgentFlags(args []string) (*AgentConfigFlag, error) {
 
 	cfg.ReportInterval = time.Duration(reportSec) * time.Second
 	cfg.PollInterval = time.Duration(pollSec) * time.Second
+	cfg.explicit = visited(fs)
 
 	return cfg, nil
 }

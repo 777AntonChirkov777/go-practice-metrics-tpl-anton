@@ -76,3 +76,24 @@ func TestMissingCryptoKeyStopsAgent(t *testing.T) {
 	assert.Contains(t, stderr.String(), "ключа шифрования")
 	assert.Contains(t, stderr.String(), missing)
 }
+
+func TestMissingConfigFileStopsAgent(t *testing.T) {
+	bin := buildBinary(t)
+	missing := filepath.Join(t.TempDir(), "missing.json")
+
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+
+	var stderr bytes.Buffer
+	cmd := exec.CommandContext(ctx, bin, "-c="+missing)
+	cmd.Env = append(os.Environ(), "ADDRESS=127.0.0.1:1", "CONFIG=", "CRYPTO_KEY=")
+	cmd.Stderr = &stderr
+
+	err := cmd.Run()
+
+	var exitErr *exec.ExitError
+	require.ErrorAs(t, err, &exitErr)
+	assert.Equal(t, 1, exitErr.ExitCode())
+	assert.Contains(t, stderr.String(), "ошибка конфигурации")
+	assert.Contains(t, stderr.String(), missing)
+}

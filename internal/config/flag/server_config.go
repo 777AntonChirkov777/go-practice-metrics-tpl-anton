@@ -15,6 +15,8 @@ type ServerConfigFlag struct {
 	AuditFile       string
 	AuditURL        string
 	CryptoKey       string
+	ConfigPath      string
+	explicit
 }
 
 func ParseServerFlags(args []string) (*ServerConfigFlag, error) {
@@ -30,6 +32,7 @@ func ParseServerFlags(args []string) (*ServerConfigFlag, error) {
 	fs.StringVar(&cfg.AuditFile, "audit-file", "", "путь к файлу журнала аудита (пусто — файловый приёмник выключен)")
 	fs.StringVar(&cfg.AuditURL, "audit-url", "", "URL приёмника аудита (пусто — удалённый приёмник выключен)")
 	fs.StringVar(&cfg.CryptoKey, "crypto-key", "", "путь до файла с приватным ключом шифрования")
+	configPathVar(fs, &cfg.ConfigPath)
 
 	if err := fs.Parse(args); err != nil {
 		return nil, fmt.Errorf("не удалось разобрать флаги: %w", err)
@@ -38,6 +41,8 @@ func ParseServerFlags(args []string) (*ServerConfigFlag, error) {
 	if len(fs.Args()) > 0 {
 		return nil, fmt.Errorf("неизвестные позиционные аргументы: %v", fs.Args())
 	}
+
+	cfg.explicit = visited(fs)
 
 	return &cfg, nil
 }
