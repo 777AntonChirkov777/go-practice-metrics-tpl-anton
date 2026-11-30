@@ -5,17 +5,19 @@ import (
 	"crypto/rsa"
 	"fmt"
 	"os"
-	"os/signal"
-	"syscall"
+	"time"
 
 	agent "practice/internal/agent"
 	"practice/internal/buildinfo"
 	config "practice/internal/config"
 	"practice/internal/encryption"
 	"practice/internal/logger"
+	"practice/internal/shutdown"
 
 	"go.uber.org/zap"
 )
+
+const shutdownTimeout = 10 * time.Second
 
 var (
 	buildVersion string
@@ -48,14 +50,8 @@ func main() {
 		}
 	}
 
-	logger.Log.Info("agent started",
-		zap.String("server_address", acfg.Address),
-		zap.Duration("report_interval", acfg.ReportInterval),
-		zap.Duration("poll_interval", acfg.PollInterval),
-		zap.Bool("signing", acfg.Key != ""),
-		zap.Bool("encryption", publicKey != nil),
-		zap.Int("rate_limit", acfg.RateLimit),
-	)
+	ctx, stop := shutdown.NotifyContext(context.Background())
+	defer stop()
 
 	agent := agent.NewAgent(
 		acfg.PollInterval,
@@ -66,18 +62,29 @@ func main() {
 		publicKey,
 	)
 
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-
 	agent.Start(ctx)
 
-	// Ожидаем сигнала завершения.
-	sigCh := make(chan os.Signal, 1)
-	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
-	<-sigCh
-	logger.Log.Info("agent shutting down")
-	cancel()
-	agent.Wait()
-	logger.Sync()
+	logger.Log.Info("agent started",
+		zap.String("server_address", acfg.Address),
+		zap.Duration("report_interval", acfg.ReportInterval),
+		zap.Duration("poll_interval", acfg.PollInterval),
+		zap.Bool("signing", acfg.Key != ""),
+		zap.Bool("encryption", publicKey != nil),
+		zap.Int("rate_limit", acfg.RateLimit),
+	)
 
+	// Ожидаем сигнала завершения.
+	<-ctx.Done()
+	stop()
+	logger.Log.Info("agent shutting down", zap.Duration("timeout", shutdownTimeout))
+
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
+	defer cancel()
+
+	if err := agent.Shutdown(shutdownCtx); err != nil {
+		logger.Log.Info("agent shutdown deadline exceeded", zap.Error(err))
+	}
+
+	logger.Log.Info("agent stopped")
+	logger.Sync()
 }

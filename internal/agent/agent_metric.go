@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"runtime"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"practice/internal/encryption"
@@ -37,12 +38,21 @@ type Agent struct {
 	gauges         map[string]float64
 	pollCount      int64
 	randomValue    float64
+	dirty          bool
 	wg             sync.WaitGroup
+	collectors     sync.WaitGroup
+	sendCtx        context.Context
+	sendCancel     context.CancelFunc
+	dropped        atomic.Int64
 }
 
 // NewAgent создает новый экземпляр агента.
 func NewAgent(pollInterval, reportInterval time.Duration, serverURL, key string, rateLimit int, publicKey *rsa.PublicKey) *Agent {
+	sendCtx, sendCancel := context.WithCancel(context.Background())
+
 	return &Agent{
+		sendCtx:        sendCtx,
+		sendCancel:     sendCancel,
 		pollInterval:   pollInterval,
 		reportInterval: reportInterval,
 		serverURL:      serverURL,
@@ -98,12 +108,30 @@ func (a *Agent) CollectMetrics() {
 	a.pollCount++
 	a.randomValue = rand.Float64()
 	a.gauges["RandomValue"] = a.randomValue
+	a.dirty = true
 }
 
 // snapshot копирует данные, чтобы не держать лок при HTTP-запросах.
 func (a *Agent) snapshot() []model.Metrics {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+
+	return a.snapshotLocked()
+}
+
+func (a *Agent) finalSnapshot() []model.Metrics {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+
+	if !a.dirty {
+		return nil
+	}
+
+	return a.snapshotLocked()
+}
+
+func (a *Agent) snapshotLocked() []model.Metrics {
+	a.dirty = false
 
 	if len(a.gauges) == 0 && a.pollCount == 0 {
 		return nil
@@ -136,7 +164,7 @@ func gzipJSON(data []byte) ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
-func (a *Agent) sendBatch(ctx context.Context, batch []model.Metrics) {
+func (a *Agent) sendBatch(ctx context.Context, batch []model.Metrics) error {
 	// Слэш на конце — форма, которую использует сервер и автотесты; сервер
 	// принимает обе.
 	url := a.serverURL + "/updates/"
@@ -145,7 +173,7 @@ func (a *Agent) sendBatch(ctx context.Context, batch []model.Metrics) {
 	if err != nil {
 		logger.Log.Info("marshal batch failed",
 			zap.Int("metrics", len(batch)), zap.Error(err))
-		return
+		return err
 	}
 
 	sign := a.sign(body)
@@ -154,7 +182,7 @@ func (a *Agent) sendBatch(ctx context.Context, batch []model.Metrics) {
 	if err != nil {
 		logger.Log.Info("gzip batch failed",
 			zap.Int("metrics", len(batch)), zap.Error(err))
-		return
+		return err
 	}
 
 	if a.publicKey != nil {
@@ -162,7 +190,7 @@ func (a *Agent) sendBatch(ctx context.Context, batch []model.Metrics) {
 		if err != nil {
 			logger.Log.Info("encrypt batch failed",
 				zap.Int("metrics", len(batch)), zap.Error(err))
-			return
+			return err
 		}
 	}
 
@@ -174,6 +202,8 @@ func (a *Agent) sendBatch(ctx context.Context, batch []model.Metrics) {
 		logger.Log.Info("send batch failed",
 			zap.String("url", url), zap.Error(err))
 	}
+
+	return err
 }
 
 func (a *Agent) postBatch(ctx context.Context, url string, body []byte, sign string) error {
@@ -220,10 +250,10 @@ func (a *Agent) Start(ctx context.Context) {
 	// Немедленный первый сбор метрик.
 	a.CollectMetrics()
 
-	a.wg.Add(1)
+	a.collectors.Add(1)
 	go a.runRuntimeCollector(ctx)
 
-	a.wg.Add(1)
+	a.collectors.Add(1)
 	go a.runSystemCollector(ctx)
 
 	a.wg.Add(1)
@@ -231,12 +261,12 @@ func (a *Agent) Start(ctx context.Context) {
 
 	for i := 0; i < a.rateLimit; i++ {
 		a.wg.Add(1)
-		go a.runWorker(ctx)
+		go a.runWorker(a.sendCtx)
 	}
 }
 
 func (a *Agent) runRuntimeCollector(ctx context.Context) {
-	defer a.wg.Done()
+	defer a.collectors.Done()
 
 	ticker := time.NewTicker(a.pollInterval)
 	defer ticker.Stop()
@@ -244,7 +274,9 @@ func (a *Agent) runRuntimeCollector(ctx context.Context) {
 	for {
 		select {
 		case <-ticker.C:
-			a.CollectMetrics()
+			if ctx.Err() == nil {
+				a.CollectMetrics()
+			}
 		case <-ctx.Done():
 			return
 		}
@@ -263,10 +295,27 @@ func (a *Agent) GetMetrics() (gauges map[string]float64, pollCount int64) {
 	return
 }
 
-// Wait блокирует вызывающий код, пока не завершатся все горутины, запущенные
-// методом [Agent.Start]: сборщики метрик, диспетчер и воркеры. Они завершаются
-// после отмены контекста, переданного в Start, поэтому Wait вызывают после
-// отмены этого контекста.
-func (a *Agent) Wait() {
-	a.wg.Wait()
+func (a *Agent) Shutdown(ctx context.Context) error {
+	done := make(chan struct{})
+	go func() {
+		a.wg.Wait()
+		close(done)
+	}()
+
+	var err error
+	select {
+	case <-done:
+	case <-ctx.Done():
+		err = ctx.Err()
+		a.sendCancel()
+		<-done
+	}
+	a.sendCancel()
+
+	if dropped := a.dropped.Load() + int64(len(a.jobs)); dropped > 0 {
+		logger.Log.Info("undelivered reports dropped on shutdown",
+			zap.Int64("dropped", dropped))
+	}
+
+	return err
 }

@@ -95,7 +95,7 @@ func TestWorkerPoolLimitsConcurrentRequests(t *testing.T) {
 	}
 
 	cancel()
-	agent.Wait()
+	agent.wg.Wait()
 
 	if peak := maxInFlight.Load(); peak > limit {
 		t.Errorf("максимум одновременных запросов = %d, want <= %d", peak, limit)
@@ -136,7 +136,7 @@ func TestDispatchQueuesReportWhileWorkerIsBusy(t *testing.T) {
 		t.Fatal("воркер не начал отправку")
 	}
 
-	if !agent.dispatch(ctx) {
+	if !agent.dispatch() {
 		t.Fatal("отчёт отброшен, хотя в очереди есть место")
 	}
 
@@ -161,7 +161,7 @@ func TestDispatchQueuesReportWhileWorkerIsBusy(t *testing.T) {
 	}
 
 	cancel()
-	agent.Wait()
+	agent.wg.Wait()
 }
 
 func TestDispatchWaitsWhenQueueIsFull(t *testing.T) {
@@ -195,12 +195,12 @@ func TestDispatchWaitsWhenQueueIsFull(t *testing.T) {
 		t.Fatal("воркер не начал отправку")
 	}
 
-	if !agent.dispatch(ctx) {
+	if !agent.dispatch() {
 		t.Fatal("отчёт отброшен, хотя в очереди есть место")
 	}
 
 	queued := make(chan bool, 1)
-	go func() { queued <- agent.dispatch(ctx) }()
+	go func() { queued <- agent.dispatch() }()
 
 	select {
 	case <-queued:
@@ -227,20 +227,17 @@ func TestDispatchWaitsWhenQueueIsFull(t *testing.T) {
 	}
 
 	cancel()
-	agent.Wait()
+	agent.wg.Wait()
 }
 
-func TestDispatchStopsWaitingOnCancel(t *testing.T) {
+func TestDispatchStopsWaitingOnDrainDeadline(t *testing.T) {
 	agent := NewAgent(time.Hour, time.Hour, "http://metrics.invalid", "", 1, nil)
 	agent.CollectMetrics()
-
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
 
 	agent.jobs <- agent.snapshot()
 
 	queued := make(chan bool, 1)
-	go func() { queued <- agent.dispatch(ctx) }()
+	go func() { queued <- agent.dispatch() }()
 
 	select {
 	case <-queued:
@@ -248,15 +245,19 @@ func TestDispatchStopsWaitingOnCancel(t *testing.T) {
 	case <-time.After(200 * time.Millisecond):
 	}
 
-	cancel()
+	agent.sendCancel()
 
 	select {
 	case ok := <-queued:
 		if ok {
-			t.Error("dispatch вернул true, хотя контекст отменён")
+			t.Error("dispatch вернул true, хотя дедлайн дренажа истёк")
 		}
 	case <-time.After(5 * time.Second):
-		t.Fatal("dispatch не разблокировался после отмены контекста")
+		t.Fatal("dispatch не разблокировался по дедлайну дренажа")
+	}
+
+	if got := agent.dropped.Load(); got != 1 {
+		t.Errorf("dropped = %d, want 1: снимок, не попавший в очередь до дедлайна, считается отброшенным", got)
 	}
 }
 
@@ -277,25 +278,20 @@ func TestStartStopsAllGoroutines(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	agent.Start(ctx)
 
+	shutdownCtx, cancelShutdown := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancelShutdown()
+
 	select {
 	case <-arrived:
 	case <-time.After(5 * time.Second):
 		cancel()
-		agent.Wait()
+		agent.Shutdown(shutdownCtx)
 		t.Fatal("агент не отправил ни одного отчёта")
 	}
 
 	cancel()
 
-	stopped := make(chan struct{})
-	go func() {
-		defer close(stopped)
-		agent.Wait()
-	}()
-
-	select {
-	case <-stopped:
-	case <-time.After(5 * time.Second):
-		t.Fatal("Wait() не вернулся после отмены контекста")
+	if err := agent.Shutdown(shutdownCtx); err != nil {
+		t.Fatalf("Shutdown() = %v, want nil: все горутины обязаны завершиться до дедлайна", err)
 	}
 }

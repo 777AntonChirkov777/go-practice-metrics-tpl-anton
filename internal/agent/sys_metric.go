@@ -14,7 +14,7 @@ import (
 )
 
 func (a *Agent) runSystemCollector(ctx context.Context) {
-	defer a.wg.Done()
+	defer a.collectors.Done()
 
 	a.collectSystemMetrics(ctx)
 
@@ -24,7 +24,9 @@ func (a *Agent) runSystemCollector(ctx context.Context) {
 	for {
 		select {
 		case <-ticker.C:
-			a.collectSystemMetrics(ctx)
+			if ctx.Err() == nil {
+				a.collectSystemMetrics(ctx)
+			}
 		case <-ctx.Done():
 			return
 		}
@@ -52,4 +54,5 @@ func (a *Agent) collectSystemMetrics(ctx context.Context) {
 	for i, percent := range utilization {
 		a.gauges[fmt.Sprintf("CPUutilization%d", i+1)] = percent
 	}
+	a.dirty = true
 }
