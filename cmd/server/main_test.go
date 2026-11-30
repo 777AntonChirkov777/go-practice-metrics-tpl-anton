@@ -78,3 +78,24 @@ func TestInvalidCryptoKeyStopsServer(t *testing.T) {
 		})
 	}
 }
+
+func TestMissingConfigFileStopsServer(t *testing.T) {
+	bin := buildBinary(t)
+	missing := filepath.Join(t.TempDir(), "missing.json")
+
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+
+	var stderr bytes.Buffer
+	cmd := exec.CommandContext(ctx, bin, "-config="+missing)
+	cmd.Env = append(os.Environ(), "CONFIG=", "CRYPTO_KEY=", "DATABASE_DSN=", "AUDIT_FILE=", "AUDIT_URL=")
+	cmd.Stderr = &stderr
+
+	err := cmd.Run()
+
+	var exitErr *exec.ExitError
+	require.ErrorAs(t, err, &exitErr)
+	assert.Equal(t, 1, exitErr.ExitCode())
+	assert.Contains(t, stderr.String(), "error configuration")
+	assert.Contains(t, stderr.String(), missing)
+}

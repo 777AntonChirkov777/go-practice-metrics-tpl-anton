@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"practice/internal/config/env"
+	"practice/internal/config/file"
 	"practice/internal/config/flag"
 	"practice/internal/logger"
 
@@ -29,22 +30,84 @@ func GetAgentConfig(args []string) (*AgentConfig, error) {
 
 	flagCfg, err := flag.ParseAgentFlags(args)
 	if err != nil {
-		logger.Log.Info("флаги агента не применены, действуют значения по умолчанию", zap.Error(err))
-	} else {
-		cfg.Address = flagCfg.Address
-		cfg.PollInterval = flagCfg.PollInterval
-		cfg.ReportInterval = flagCfg.ReportInterval
-		cfg.Key = flagCfg.Key
-		cfg.RateLimit = flagCfg.RateLimit
-		cfg.CryptoKey = flagCfg.CryptoKey
+		logger.Log.Info("флаги агента не применены", zap.Error(err))
 	}
 
 	envCfg, err := env.GetAgentConfigEnv()
 	if err != nil {
 		logger.Log.Info("переменные окружения агента не применены", zap.Error(err))
-		return cfg, nil
 	}
 
+	fileCfg, err := loadAgentFile(flagCfg, envCfg)
+	if err != nil {
+		return nil, err
+	}
+
+	if flagCfg != nil {
+		applyAgentFlags(cfg, flagCfg, allFlags)
+	}
+	if fileCfg != nil {
+		applyAgentFile(cfg, fileCfg)
+	}
+	if flagCfg != nil {
+		applyAgentFlags(cfg, flagCfg, flagCfg.IsSet)
+	}
+	if envCfg != nil {
+		applyAgentEnv(cfg, envCfg)
+	}
+
+	return cfg, nil
+}
+
+func loadAgentFile(flagCfg *flag.AgentConfigFlag, envCfg *env.AgentConfigEnv) (*file.AgentConfigFile, error) {
+	var path string
+	if flagCfg != nil {
+		path = flagCfg.ConfigPath
+	}
+	if envCfg != nil && envCfg.Config != "" {
+		path = envCfg.Config
+	}
+	if path == "" {
+		return nil, nil
+	}
+	return file.LoadAgentConfig(path)
+}
+
+func applyAgentFlags(cfg *AgentConfig, f *flag.AgentConfigFlag, pick func(name string) bool) {
+	if pick("a") {
+		cfg.Address = f.Address
+	}
+	if pick("r") {
+		cfg.ReportInterval = f.ReportInterval
+	}
+	if pick("p") {
+		cfg.PollInterval = f.PollInterval
+	}
+	if pick("k") {
+		cfg.Key = f.Key
+	}
+	if pick("l") {
+		cfg.RateLimit = f.RateLimit
+	}
+	if pick("crypto-key") {
+		cfg.CryptoKey = f.CryptoKey
+	}
+}
+
+func applyAgentFile(cfg *AgentConfig, f *file.AgentConfigFile) {
+	setIf(&cfg.Address, f.Address)
+	if f.ReportInterval != nil {
+		cfg.ReportInterval = time.Duration(*f.ReportInterval)
+	}
+	if f.PollInterval != nil {
+		cfg.PollInterval = time.Duration(*f.PollInterval)
+	}
+	setIf(&cfg.Key, f.Key)
+	setIf(&cfg.RateLimit, f.RateLimit)
+	setIf(&cfg.CryptoKey, f.CryptoKey)
+}
+
+func applyAgentEnv(cfg *AgentConfig, envCfg *env.AgentConfigEnv) {
 	if envCfg.Address != "" {
 		cfg.Address = envCfg.Address
 	}
@@ -72,6 +135,4 @@ func GetAgentConfig(args []string) (*AgentConfig, error) {
 	if envCfg.CryptoKey != "" {
 		cfg.CryptoKey = envCfg.CryptoKey
 	}
-
-	return cfg, nil
 }
