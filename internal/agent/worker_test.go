@@ -256,8 +256,8 @@ func TestDispatchStopsWaitingOnDrainDeadline(t *testing.T) {
 		t.Fatal("dispatch не разблокировался по дедлайну дренажа")
 	}
 
-	if got := agent.dropped.Load(); got != 1 {
-		t.Errorf("dropped = %d, want 1: снимок, не попавший в очередь до дедлайна, считается отброшенным", got)
+	if got := agent.undelivered.Load(); got != 1 {
+		t.Errorf("undelivered = %d, want 1: снимок, не попавший в очередь до дедлайна, считается отброшенным", got)
 	}
 }
 
@@ -275,8 +275,7 @@ func TestStartStopsAllGoroutines(t *testing.T) {
 
 	agent := NewAgent(10*time.Millisecond, 10*time.Millisecond, srv.URL, "", 3, nil)
 
-	ctx, cancel := context.WithCancel(context.Background())
-	agent.Start(ctx)
+	agent.Start(context.Background())
 
 	shutdownCtx, cancelShutdown := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancelShutdown()
@@ -284,14 +283,11 @@ func TestStartStopsAllGoroutines(t *testing.T) {
 	select {
 	case <-arrived:
 	case <-time.After(5 * time.Second):
-		cancel()
 		agent.Shutdown(shutdownCtx)
 		t.Fatal("агент не отправил ни одного отчёта")
 	}
 
-	cancel()
-
 	if err := agent.Shutdown(shutdownCtx); err != nil {
-		t.Fatalf("Shutdown() = %v, want nil: все горутины обязаны завершиться до дедлайна", err)
+		t.Fatalf("Shutdown() = %v, want nil: Shutdown без отмены контекста Start обязан остановить все горутины до дедлайна", err)
 	}
 }

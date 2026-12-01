@@ -82,7 +82,7 @@ func main() {
 	defer cancel()
 
 	if err := agent.Shutdown(shutdownCtx); err != nil {
-		logger.Log.Info("agent shutdown deadline exceeded", zap.Error(err))
+		logger.Log.Info("agent shutdown incomplete", zap.Error(err))
 	}
 
 	logger.Log.Info("agent stopped")

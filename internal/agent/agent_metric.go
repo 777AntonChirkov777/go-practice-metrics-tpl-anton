@@ -6,6 +6,8 @@ import (
 	"context"
 	"crypto/rsa"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"math/rand"
 	"net/http"
@@ -41,16 +43,25 @@ type Agent struct {
 	dirty          bool
 	wg             sync.WaitGroup
 	collectors     sync.WaitGroup
+	runCtx         context.Context
+	stopRun        context.CancelFunc
 	sendCtx        context.Context
 	sendCancel     context.CancelFunc
-	dropped        atomic.Int64
+	undelivered    atomic.Int64
 }
+
+// ErrReportsDropped сообщает, что при остановке агента часть снимков метрик
+// не была доставлена на сервер.
+var ErrReportsDropped = errors.New("undelivered reports dropped on shutdown")
 
 // NewAgent создает новый экземпляр агента.
 func NewAgent(pollInterval, reportInterval time.Duration, serverURL, key string, rateLimit int, publicKey *rsa.PublicKey) *Agent {
+	runCtx, stopRun := context.WithCancel(context.Background())
 	sendCtx, sendCancel := context.WithCancel(context.Background())
 
 	return &Agent{
+		runCtx:         runCtx,
+		stopRun:        stopRun,
 		sendCtx:        sendCtx,
 		sendCancel:     sendCancel,
 		pollInterval:   pollInterval,
@@ -245,19 +256,21 @@ func (a *Agent) sign(body []byte) string {
 }
 
 // Start запускает периодический сбор и отправку метрик.
-// Работает до тех пор, пока ctx не будет отменён.
+// Работает до тех пор, пока ctx не будет отменён или не будет вызван Shutdown.
 func (a *Agent) Start(ctx context.Context) {
+	context.AfterFunc(ctx, a.stopRun)
+
 	// Немедленный первый сбор метрик.
 	a.CollectMetrics()
 
 	a.collectors.Add(1)
-	go a.runRuntimeCollector(ctx)
+	go a.runRuntimeCollector(a.runCtx)
 
 	a.collectors.Add(1)
-	go a.runSystemCollector(ctx)
+	go a.runSystemCollector(a.runCtx)
 
 	a.wg.Add(1)
-	go a.runDispatcher(ctx)
+	go a.runDispatcher(a.runCtx)
 
 	for i := 0; i < a.rateLimit; i++ {
 		a.wg.Add(1)
@@ -295,7 +308,15 @@ func (a *Agent) GetMetrics() (gauges map[string]float64, pollCount int64) {
 	return
 }
 
+// Shutdown останавливает агента: прекращает сбор метрик и плановые отчёты,
+// даже если контекст, переданный в Start, не отменён, и ждёт доставки снимков,
+// которые уже в обработке. Когда ctx истекает, Shutdown прерывает отправку и
+// сразу возвращает управление, не дожидаясь внутренних горутин. Если при
+// остановке хотя бы один снимок не доставлен, возвращаемая ошибка содержит
+// ErrReportsDropped, а при истёкшем ctx — ещё и ctx.Err().
 func (a *Agent) Shutdown(ctx context.Context) error {
+	a.stopRun()
+
 	done := make(chan struct{})
 	go func() {
 		a.wg.Wait()
@@ -307,14 +328,13 @@ func (a *Agent) Shutdown(ctx context.Context) error {
 	case <-done:
 	case <-ctx.Done():
 		err = ctx.Err()
-		a.sendCancel()
-		<-done
 	}
 	a.sendCancel()
 
-	if dropped := a.dropped.Load() + int64(len(a.jobs)); dropped > 0 {
+	if dropped := a.undelivered.Load(); dropped > 0 {
 		logger.Log.Info("undelivered reports dropped on shutdown",
 			zap.Int64("dropped", dropped))
+		err = errors.Join(err, fmt.Errorf("%w: %d", ErrReportsDropped, dropped))
 	}
 
 	return err

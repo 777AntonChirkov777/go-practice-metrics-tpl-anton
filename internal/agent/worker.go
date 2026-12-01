@@ -48,6 +48,8 @@ func (a *Agent) dispatch() bool {
 }
 
 func (a *Agent) enqueue(batch []model.Metrics) bool {
+	a.undelivered.Add(1)
+
 	select {
 	case a.jobs <- batch:
 		return true
@@ -62,7 +64,6 @@ func (a *Agent) enqueue(batch []model.Metrics) bool {
 	case a.jobs <- batch:
 		return true
 	case <-a.sendCtx.Done():
-		a.dropped.Add(1)
 		return false
 	}
 }
@@ -76,8 +77,8 @@ func (a *Agent) runWorker(ctx context.Context) {
 			if !ok {
 				return
 			}
-			if err := a.sendBatch(ctx, batch); err != nil && ctx.Err() != nil {
-				a.dropped.Add(1)
+			if err := a.sendBatch(ctx, batch); err == nil || a.runCtx.Err() == nil {
+				a.undelivered.Add(-1)
 			}
 		case <-ctx.Done():
 			return
