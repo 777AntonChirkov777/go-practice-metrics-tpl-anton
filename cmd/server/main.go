@@ -9,9 +9,7 @@ import (
 	"net"
 	"net/http"
 	"os"
-	"os/signal"
 	"strings"
-	"syscall"
 	"time"
 
 	"practice/internal/audit"
@@ -24,13 +22,17 @@ import (
 	"practice/internal/handler"
 	"practice/internal/logger"
 	"practice/internal/server"
+	"practice/internal/shutdown"
 	"practice/internal/storage"
 	"practice/migrations"
 
 	"go.uber.org/zap"
 )
 
-const dbStartupTimeout = 2 * time.Second
+const (
+	dbStartupTimeout = 2 * time.Second
+	shutdownTimeout  = 5 * time.Second
+)
 
 var (
 	buildVersion string
@@ -67,8 +69,7 @@ func run() error {
 		}
 	}
 
-	// Контекст, отменяемый по SIGINT/SIGTERM, — сигнал к остановке.
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	ctx, stop := shutdown.NotifyContext(context.Background())
 	defer stop()
 
 	auditor, err := buildAuditor(cfg)
@@ -119,7 +120,7 @@ func run() error {
 
 	stop()
 
-	shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
 	defer cancel()
 	if err := srv.Shutdown(shutdownCtx); err != nil {
 		logger.Log.Info("graceful shutdown error", zap.Error(err))

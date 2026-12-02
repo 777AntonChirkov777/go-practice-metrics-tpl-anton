@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"practice/internal/logger"
+	"practice/internal/model"
 
 	"go.uber.org/zap"
 )
@@ -19,18 +20,35 @@ func (a *Agent) runDispatcher(ctx context.Context) {
 	for {
 		select {
 		case <-ticker.C:
-			a.dispatch(ctx)
+			if ctx.Err() == nil {
+				a.dispatch()
+			}
 		case <-ctx.Done():
+			a.flush()
 			return
 		}
 	}
 }
 
-func (a *Agent) dispatch(ctx context.Context) bool {
+func (a *Agent) flush() {
+	a.collectors.Wait()
+
+	if batch := a.finalSnapshot(); len(batch) > 0 {
+		a.enqueue(batch)
+	}
+}
+
+func (a *Agent) dispatch() bool {
 	batch := a.snapshot()
 	if len(batch) == 0 {
 		return false
 	}
+
+	return a.enqueue(batch)
+}
+
+func (a *Agent) enqueue(batch []model.Metrics) bool {
+	a.undelivered.Add(1)
 
 	select {
 	case a.jobs <- batch:
@@ -45,7 +63,7 @@ func (a *Agent) dispatch(ctx context.Context) bool {
 	select {
 	case a.jobs <- batch:
 		return true
-	case <-ctx.Done():
+	case <-a.sendCtx.Done():
 		return false
 	}
 }
@@ -59,7 +77,9 @@ func (a *Agent) runWorker(ctx context.Context) {
 			if !ok {
 				return
 			}
-			a.sendBatch(ctx, batch)
+			if err := a.sendBatch(ctx, batch); err == nil || a.runCtx.Err() == nil {
+				a.undelivered.Add(-1)
+			}
 		case <-ctx.Done():
 			return
 		}

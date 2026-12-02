@@ -1,0 +1,20 @@
+name: graceful shutdown
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+
+jobs:
+  shutdown:
+    runs-on: ubuntu-latest
+    container: golang:1.26
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v5
+
+      - name: Test graceful shutdown
+        run: |
+          go test -race -count=1 ./internal/shutdown/... ./internal/agent/... ./cmd/server/... ./cmd/agent/...

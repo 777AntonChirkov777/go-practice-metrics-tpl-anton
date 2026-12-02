@@ -6,11 +6,14 @@ import (
 	"context"
 	"crypto/rsa"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"math/rand"
 	"net/http"
 	"runtime"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"practice/internal/encryption"
@@ -37,12 +40,30 @@ type Agent struct {
 	gauges         map[string]float64
 	pollCount      int64
 	randomValue    float64
+	dirty          bool
 	wg             sync.WaitGroup
+	collectors     sync.WaitGroup
+	runCtx         context.Context
+	stopRun        context.CancelFunc
+	sendCtx        context.Context
+	sendCancel     context.CancelFunc
+	undelivered    atomic.Int64
 }
+
+// ErrReportsDropped сообщает, что при остановке агента часть снимков метрик
+// не была доставлена на сервер.
+var ErrReportsDropped = errors.New("undelivered reports dropped on shutdown")
 
 // NewAgent создает новый экземпляр агента.
 func NewAgent(pollInterval, reportInterval time.Duration, serverURL, key string, rateLimit int, publicKey *rsa.PublicKey) *Agent {
+	runCtx, stopRun := context.WithCancel(context.Background())
+	sendCtx, sendCancel := context.WithCancel(context.Background())
+
 	return &Agent{
+		runCtx:         runCtx,
+		stopRun:        stopRun,
+		sendCtx:        sendCtx,
+		sendCancel:     sendCancel,
 		pollInterval:   pollInterval,
 		reportInterval: reportInterval,
 		serverURL:      serverURL,
@@ -98,12 +119,30 @@ func (a *Agent) CollectMetrics() {
 	a.pollCount++
 	a.randomValue = rand.Float64()
 	a.gauges["RandomValue"] = a.randomValue
+	a.dirty = true
 }
 
 // snapshot копирует данные, чтобы не держать лок при HTTP-запросах.
 func (a *Agent) snapshot() []model.Metrics {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+
+	return a.snapshotLocked()
+}
+
+func (a *Agent) finalSnapshot() []model.Metrics {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+
+	if !a.dirty {
+		return nil
+	}
+
+	return a.snapshotLocked()
+}
+
+func (a *Agent) snapshotLocked() []model.Metrics {
+	a.dirty = false
 
 	if len(a.gauges) == 0 && a.pollCount == 0 {
 		return nil
@@ -136,7 +175,7 @@ func gzipJSON(data []byte) ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
-func (a *Agent) sendBatch(ctx context.Context, batch []model.Metrics) {
+func (a *Agent) sendBatch(ctx context.Context, batch []model.Metrics) error {
 	// Слэш на конце — форма, которую использует сервер и автотесты; сервер
 	// принимает обе.
 	url := a.serverURL + "/updates/"
@@ -145,7 +184,7 @@ func (a *Agent) sendBatch(ctx context.Context, batch []model.Metrics) {
 	if err != nil {
 		logger.Log.Info("marshal batch failed",
 			zap.Int("metrics", len(batch)), zap.Error(err))
-		return
+		return err
 	}
 
 	sign := a.sign(body)
@@ -154,7 +193,7 @@ func (a *Agent) sendBatch(ctx context.Context, batch []model.Metrics) {
 	if err != nil {
 		logger.Log.Info("gzip batch failed",
 			zap.Int("metrics", len(batch)), zap.Error(err))
-		return
+		return err
 	}
 
 	if a.publicKey != nil {
@@ -162,7 +201,7 @@ func (a *Agent) sendBatch(ctx context.Context, batch []model.Metrics) {
 		if err != nil {
 			logger.Log.Info("encrypt batch failed",
 				zap.Int("metrics", len(batch)), zap.Error(err))
-			return
+			return err
 		}
 	}
 
@@ -174,6 +213,8 @@ func (a *Agent) sendBatch(ctx context.Context, batch []model.Metrics) {
 		logger.Log.Info("send batch failed",
 			zap.String("url", url), zap.Error(err))
 	}
+
+	return err
 }
 
 func (a *Agent) postBatch(ctx context.Context, url string, body []byte, sign string) error {
@@ -215,28 +256,30 @@ func (a *Agent) sign(body []byte) string {
 }
 
 // Start запускает периодический сбор и отправку метрик.
-// Работает до тех пор, пока ctx не будет отменён.
+// Работает до тех пор, пока ctx не будет отменён или не будет вызван Shutdown.
 func (a *Agent) Start(ctx context.Context) {
+	context.AfterFunc(ctx, a.stopRun)
+
 	// Немедленный первый сбор метрик.
 	a.CollectMetrics()
 
-	a.wg.Add(1)
-	go a.runRuntimeCollector(ctx)
+	a.collectors.Add(1)
+	go a.runRuntimeCollector(a.runCtx)
+
+	a.collectors.Add(1)
+	go a.runSystemCollector(a.runCtx)
 
 	a.wg.Add(1)
-	go a.runSystemCollector(ctx)
-
-	a.wg.Add(1)
-	go a.runDispatcher(ctx)
+	go a.runDispatcher(a.runCtx)
 
 	for i := 0; i < a.rateLimit; i++ {
 		a.wg.Add(1)
-		go a.runWorker(ctx)
+		go a.runWorker(a.sendCtx)
 	}
 }
 
 func (a *Agent) runRuntimeCollector(ctx context.Context) {
-	defer a.wg.Done()
+	defer a.collectors.Done()
 
 	ticker := time.NewTicker(a.pollInterval)
 	defer ticker.Stop()
@@ -244,7 +287,9 @@ func (a *Agent) runRuntimeCollector(ctx context.Context) {
 	for {
 		select {
 		case <-ticker.C:
-			a.CollectMetrics()
+			if ctx.Err() == nil {
+				a.CollectMetrics()
+			}
 		case <-ctx.Done():
 			return
 		}
@@ -263,10 +308,34 @@ func (a *Agent) GetMetrics() (gauges map[string]float64, pollCount int64) {
 	return
 }
 
-// Wait блокирует вызывающий код, пока не завершатся все горутины, запущенные
-// методом [Agent.Start]: сборщики метрик, диспетчер и воркеры. Они завершаются
-// после отмены контекста, переданного в Start, поэтому Wait вызывают после
-// отмены этого контекста.
-func (a *Agent) Wait() {
-	a.wg.Wait()
+// Shutdown останавливает агента: прекращает сбор метрик и плановые отчёты,
+// даже если контекст, переданный в Start, не отменён, и ждёт доставки снимков,
+// которые уже в обработке. Когда ctx истекает, Shutdown прерывает отправку и
+// сразу возвращает управление, не дожидаясь внутренних горутин. Если при
+// остановке хотя бы один снимок не доставлен, возвращаемая ошибка содержит
+// ErrReportsDropped, а при истёкшем ctx — ещё и ctx.Err().
+func (a *Agent) Shutdown(ctx context.Context) error {
+	a.stopRun()
+
+	done := make(chan struct{})
+	go func() {
+		a.wg.Wait()
+		close(done)
+	}()
+
+	var err error
+	select {
+	case <-done:
+	case <-ctx.Done():
+		err = ctx.Err()
+	}
+	a.sendCancel()
+
+	if dropped := a.undelivered.Load(); dropped > 0 {
+		logger.Log.Info("undelivered reports dropped on shutdown",
+			zap.Int64("dropped", dropped))
+		err = errors.Join(err, fmt.Errorf("%w: %d", ErrReportsDropped, dropped))
+	}
+
+	return err
 }
