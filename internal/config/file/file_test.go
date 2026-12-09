@@ -86,7 +86,8 @@ func TestLoadServerConfig_AllKeys(t *testing.T) {
 		"crypto_key": "private.pem",
 		"key": "secret",
 		"audit_file": "audit.jsonl",
-		"audit_url": "http://collector:9000/audit"
+		"audit_url": "http://collector:9000/audit",
+		"trusted_subnet": "10.0.0.0/8"
 	}`)
 
 	cfg, err := LoadServerConfig(path)
@@ -101,6 +102,7 @@ func TestLoadServerConfig_AllKeys(t *testing.T) {
 	assert.Equal(t, "secret", *cfg.Key)
 	assert.Equal(t, "audit.jsonl", *cfg.AuditFile)
 	assert.Equal(t, "http://collector:9000/audit", *cfg.AuditURL)
+	assert.Equal(t, "10.0.0.0/8", *cfg.TrustedSubnet)
 }
 
 func TestLoadServerConfig_NullAndUnknownKeys(t *testing.T) {
@@ -233,7 +235,8 @@ func TestLoadAgentConfig_NullAndUnknownKeys(t *testing.T) {
 		"rate_limit": null,
 		"poll_interval": null,
 		"restore": true,
-		"store_interval": "1s"
+		"store_interval": "1s",
+		"trusted_subnet": "10.0.0.0/8"
 	}`)
 
 	cfg, err := LoadAgentConfig(path)

@@ -141,7 +141,7 @@ func TestMiddleware_WithCompress(t *testing.T) {
 	var seen []byte
 	var called bool
 
-	h := compress.Middleware(Middleware(testKey)(echoHandler(&seen, &called)))
+	h := compress.Middleware(http.Error)(Middleware(testKey)(echoHandler(&seen, &called)))
 
 	var buf bytes.Buffer
 	zw := gzip.NewWriter(&buf)

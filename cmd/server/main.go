@@ -24,6 +24,7 @@ import (
 	"practice/internal/server"
 	"practice/internal/shutdown"
 	"practice/internal/storage"
+	"practice/internal/subnet"
 	"practice/migrations"
 
 	"go.uber.org/zap"
@@ -69,6 +70,11 @@ func run() error {
 		}
 	}
 
+	trustedSubnet, err := subnet.Parse(cfg.TrustedSubnet)
+	if err != nil {
+		return fmt.Errorf("error trusted subnet: %w", err)
+	}
+
 	ctx, stop := shutdown.NotifyContext(context.Background())
 	defer stop()
 
@@ -89,7 +95,7 @@ func run() error {
 
 	metricStore, onShutdown := buildStorage(ctx, cfg, conn)
 
-	r := server.NewRouter(metricStore, auditor, pinger, cfg.Key, privateKey)
+	r := server.NewRouter(metricStore, auditor, pinger, cfg.Key, privateKey, trustedSubnet)
 
 	_, port, err := net.SplitHostPort(cfg.Address)
 	if err != nil {
@@ -107,7 +113,8 @@ func run() error {
 
 	logger.Log.Info("server started",
 		zap.String("address", cfg.Address),
-		zap.Bool("encryption", privateKey != nil))
+		zap.Bool("encryption", privateKey != nil),
+		zap.String("trusted_subnet", cfg.TrustedSubnet))
 
 	var runErr error
 	select {

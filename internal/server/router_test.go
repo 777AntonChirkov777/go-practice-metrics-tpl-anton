@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"testing"
 
 	"practice/internal/hash"
@@ -21,7 +22,7 @@ import (
 const routerTestKey = "router-test-key"
 
 func TestRouterTextEndpointsRoundTrip(t *testing.T) {
-	r := server.NewRouter(storage.NewMemStorage(), nullAuditor{}, nil, "", nil)
+	r := server.NewRouter(storage.NewMemStorage(), nullAuditor{}, nil, "", nil, netip.Prefix{})
 
 	rec := httptest.NewRecorder()
 	r.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/update/gauge/Alloc/1.5", nil))
@@ -34,7 +35,7 @@ func TestRouterTextEndpointsRoundTrip(t *testing.T) {
 }
 
 func TestRouterSignedGzipJSONRoundTrip(t *testing.T) {
-	r := server.NewRouter(storage.NewMemStorage(), nullAuditor{}, nil, routerTestKey, nil)
+	r := server.NewRouter(storage.NewMemStorage(), nullAuditor{}, nil, routerTestKey, nil, netip.Prefix{})
 
 	body := mustJSON(model.NewCounterDTO(pollCountName, 7))
 
@@ -64,7 +65,7 @@ func TestRouterSignedGzipJSONRoundTrip(t *testing.T) {
 }
 
 func TestRouterRejectsInvalidSignature(t *testing.T) {
-	r := server.NewRouter(storage.NewMemStorage(), nullAuditor{}, nil, routerTestKey, nil)
+	r := server.NewRouter(storage.NewMemStorage(), nullAuditor{}, nil, routerTestKey, nil, netip.Prefix{})
 
 	req := httptest.NewRequest(http.MethodPost, "/update/",
 		bytes.NewReader(mustJSON(model.NewGaugeDTO("Alloc", 1))))
@@ -77,7 +78,7 @@ func TestRouterRejectsInvalidSignature(t *testing.T) {
 }
 
 func TestRouterBatchThenList(t *testing.T) {
-	r := server.NewRouter(storage.NewMemStorage(), nullAuditor{}, nil, "", nil)
+	r := server.NewRouter(storage.NewMemStorage(), nullAuditor{}, nil, "", nil, netip.Prefix{})
 
 	batch := []model.Metrics{
 		model.NewGaugeDTO("Alloc", 2.5),
@@ -100,7 +101,7 @@ func TestRouterBatchThenList(t *testing.T) {
 }
 
 func TestRouterPingWithoutDatabase(t *testing.T) {
-	r := server.NewRouter(storage.NewMemStorage(), nullAuditor{}, nil, "", nil)
+	r := server.NewRouter(storage.NewMemStorage(), nullAuditor{}, nil, "", nil, netip.Prefix{})
 
 	rec := httptest.NewRecorder()
 	r.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/ping", nil))

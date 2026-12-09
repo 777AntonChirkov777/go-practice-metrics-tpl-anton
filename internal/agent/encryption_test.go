@@ -59,7 +59,7 @@ func TestSendBatchEncryptsReport(t *testing.T) {
 		w.WriteHeader(http.StatusOK)
 	})
 
-	decrypting := encryption.Middleware(priv)(compress.Middleware(inner))
+	decrypting := encryption.Middleware(priv, http.Error)(compress.Middleware(http.Error)(inner))
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
 		markers = append(markers, r.Header.Get(encryption.Header))

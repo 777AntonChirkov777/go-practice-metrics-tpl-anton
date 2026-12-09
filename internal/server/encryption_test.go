@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"sync"
 	"testing"
 
@@ -73,7 +74,7 @@ func storedCount(t *testing.T, store *storage.MemStorage) int {
 func TestRouterAcceptsEncryptedBatch(t *testing.T) {
 	priv := routerPrivateKey(t)
 	store := storage.NewMemStorage()
-	r := server.NewRouter(store, nullAuditor{}, nil, "", priv)
+	r := server.NewRouter(store, nullAuditor{}, nil, "", priv, netip.Prefix{})
 
 	rec := serveRouter(r, encryptedRequest(t, &priv.PublicKey, "/updates/", mustJSON(testBatch()), true))
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
@@ -92,7 +93,7 @@ func TestRouterVerifiesSignatureOfDecryptedJSON(t *testing.T) {
 	plain := mustJSON(testBatch())
 
 	store := storage.NewMemStorage()
-	r := server.NewRouter(store, nullAuditor{}, nil, routerTestKey, priv)
+	r := server.NewRouter(store, nullAuditor{}, nil, routerTestKey, priv, netip.Prefix{})
 
 	req := encryptedRequest(t, &priv.PublicKey, "/updates/", plain, true)
 	req.Header.Set(hash.Header, hash.Sum(routerTestKey, plain))
@@ -101,7 +102,7 @@ func TestRouterVerifiesSignatureOfDecryptedJSON(t *testing.T) {
 	assert.Equal(t, 2, storedCount(t, store))
 
 	other := storage.NewMemStorage()
-	r = server.NewRouter(other, nullAuditor{}, nil, routerTestKey, priv)
+	r = server.NewRouter(other, nullAuditor{}, nil, routerTestKey, priv, netip.Prefix{})
 
 	req = encryptedRequest(t, &priv.PublicKey, "/updates/", plain, true)
 	req.Header.Set(hash.Header, hash.Sum("another-key", plain))
@@ -113,7 +114,7 @@ func TestRouterVerifiesSignatureOfDecryptedJSON(t *testing.T) {
 func TestRouterRejectsUndecryptableBody(t *testing.T) {
 	priv := routerPrivateKey(t)
 	store := storage.NewMemStorage()
-	r := server.NewRouter(store, nullAuditor{}, nil, "", priv)
+	r := server.NewRouter(store, nullAuditor{}, nil, "", priv, netip.Prefix{})
 
 	req := httptest.NewRequest(http.MethodPost, "/updates/", bytes.NewReader(bytes.Repeat([]byte{1}, 512)))
 	req.Header.Set("Content-Type", "application/json")
@@ -127,7 +128,7 @@ func TestRouterRejectsUndecryptableBody(t *testing.T) {
 
 func TestRouterWithKeyRejectsPlainJSON(t *testing.T) {
 	store := storage.NewMemStorage()
-	r := server.NewRouter(store, nullAuditor{}, nil, "", routerPrivateKey(t))
+	r := server.NewRouter(store, nullAuditor{}, nil, "", routerPrivateKey(t), netip.Prefix{})
 
 	req := httptest.NewRequest(http.MethodPost, "/update/", bytes.NewReader(mustJSON(model.NewGaugeDTO("Alloc", 1))))
 	req.Header.Set("Content-Type", "application/json")
@@ -139,8 +140,8 @@ func TestRouterWithKeyRejectsPlainJSON(t *testing.T) {
 
 func TestRouterWithKeyServesBodylessRequests(t *testing.T) {
 	store := storage.NewMemStorage()
-	withKey := server.NewRouter(store, nullAuditor{}, nil, "", routerPrivateKey(t))
-	withoutKey := server.NewRouter(store, nullAuditor{}, nil, "", nil)
+	withKey := server.NewRouter(store, nullAuditor{}, nil, "", routerPrivateKey(t), netip.Prefix{})
+	withoutKey := server.NewRouter(store, nullAuditor{}, nil, "", nil, netip.Prefix{})
 
 	rec := serveRouter(withKey, httptest.NewRequest(http.MethodPost, "/update/gauge/Alloc/2.5", nil))
 	require.Equal(t, http.StatusOK, rec.Code)
@@ -159,7 +160,7 @@ func TestRouterWithKeyServesBodylessRequests(t *testing.T) {
 func TestRouterWithoutKeyRejectsEncryptedRequest(t *testing.T) {
 	priv := routerPrivateKey(t)
 	store := storage.NewMemStorage()
-	r := server.NewRouter(store, nullAuditor{}, nil, "", nil)
+	r := server.NewRouter(store, nullAuditor{}, nil, "", nil, netip.Prefix{})
 
 	rec := serveRouter(r, encryptedRequest(t, &priv.PublicKey, "/updates/", mustJSON(testBatch()), true))
 	assert.Equal(t, http.StatusBadRequest, rec.Code)
@@ -176,7 +177,7 @@ func TestRouterWithoutKeyRejectsEncryptedRequest(t *testing.T) {
 func TestRouterRejectsUnknownEncryptionScheme(t *testing.T) {
 	priv := routerPrivateKey(t)
 	store := storage.NewMemStorage()
-	r := server.NewRouter(store, nullAuditor{}, nil, "", priv)
+	r := server.NewRouter(store, nullAuditor{}, nil, "", priv, netip.Prefix{})
 
 	req := encryptedRequest(t, &priv.PublicKey, "/updates/", mustJSON(testBatch()), true)
 	req.Header.Set(encryption.Header, "rsa-pkcs1")
@@ -188,7 +189,7 @@ func TestRouterRejectsUnknownEncryptionScheme(t *testing.T) {
 
 func TestRouterResponseToEncryptedRequestIsPlain(t *testing.T) {
 	priv := routerPrivateKey(t)
-	r := server.NewRouter(storage.NewMemStorage(), nullAuditor{}, nil, "", priv)
+	r := server.NewRouter(storage.NewMemStorage(), nullAuditor{}, nil, "", priv, netip.Prefix{})
 
 	rec := serveRouter(r, encryptedRequest(t, &priv.PublicKey, "/update/", mustJSON(model.NewGaugeDTO("Alloc", 4.25)), false))
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())

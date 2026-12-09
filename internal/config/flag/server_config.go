@@ -15,6 +15,7 @@ type ServerConfigFlag struct {
 	AuditFile       string
 	AuditURL        string
 	CryptoKey       string
+	TrustedSubnet   string
 	ConfigPath      string
 	explicit
 }
@@ -32,6 +33,7 @@ func ParseServerFlags(args []string) (*ServerConfigFlag, error) {
 	fs.StringVar(&cfg.AuditFile, "audit-file", "", "путь к файлу журнала аудита (пусто — файловый приёмник выключен)")
 	fs.StringVar(&cfg.AuditURL, "audit-url", "", "URL приёмника аудита (пусто — удалённый приёмник выключен)")
 	fs.StringVar(&cfg.CryptoKey, "crypto-key", "", "путь до файла с приватным ключом шифрования")
+	fs.StringVar(&cfg.TrustedSubnet, "t", "", "доверенная подсеть агентов в нотации CIDR (пусто — без ограничений)")
 	configPathVar(fs, &cfg.ConfigPath)
 
 	if err := fs.Parse(args); err != nil {

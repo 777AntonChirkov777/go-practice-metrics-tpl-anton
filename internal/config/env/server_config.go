@@ -14,6 +14,7 @@ type ServerConfigEnv struct {
 	AuditFile       *string `env:"AUDIT_FILE"`
 	AuditURL        *string `env:"AUDIT_URL"`
 	CryptoKey       *string `env:"CRYPTO_KEY"`
+	TrustedSubnet   *string `env:"TRUSTED_SUBNET"`
 	Config          *string `env:"CONFIG"`
 }
 

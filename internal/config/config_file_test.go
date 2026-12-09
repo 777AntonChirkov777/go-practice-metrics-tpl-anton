@@ -331,3 +331,31 @@ func TestGetAgentConfig_FileErrorsAreFatal(t *testing.T) {
 		})
 	}
 }
+
+func TestGetServerConfig_TrustedSubnetFromFile(t *testing.T) {
+	tests := []struct {
+		name string
+		args []string
+		env  *string
+		want string
+	}{
+		{name: "file only", want: "10.0.0.0/8"},
+		{name: "empty env keeps file", env: ptr(""), want: "10.0.0.0/8"},
+		{name: "explicit flag overrides file", args: []string{"-t=172.16.0.0/12"}, want: "172.16.0.0/12"},
+		{name: "explicit empty flag disables", args: []string{"-t="}, want: ""},
+		{name: "env overrides flag and file", args: []string{"-t=172.16.0.0/12"}, env: ptr("192.168.0.0/16"), want: "192.168.0.0/16"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			resetServerEnv(t)
+			path := writeConfigFile(t, `{"trusted_subnet": "10.0.0.0/8"}`)
+			if tt.env != nil {
+				t.Setenv("TRUSTED_SUBNET", *tt.env)
+			}
+
+			cfg, err := GetServerConfig(append([]string{"-c=" + path}, tt.args...))
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, cfg.TrustedSubnet)
+		})
+	}
+}
