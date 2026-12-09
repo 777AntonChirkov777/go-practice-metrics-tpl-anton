@@ -20,6 +20,7 @@ type ServerConfig struct {
 	AuditFile       string
 	AuditURL        string
 	CryptoKey       string
+	TrustedSubnet   string
 }
 
 func GetServerConfig(args []string) (*ServerConfig, error) {
@@ -92,6 +93,9 @@ func applyServerFlags(cfg *ServerConfig, f *flag.ServerConfigFlag, pick func(nam
 	if pick("crypto-key") {
 		cfg.CryptoKey = f.CryptoKey
 	}
+	if pick("t") {
+		cfg.TrustedSubnet = f.TrustedSubnet
+	}
 }
 
 func applyServerFile(cfg *ServerConfig, f *file.ServerConfigFile) {
@@ -106,6 +110,7 @@ func applyServerFile(cfg *ServerConfig, f *file.ServerConfigFile) {
 	setIf(&cfg.AuditFile, f.AuditFile)
 	setIf(&cfg.AuditURL, f.AuditURL)
 	setIf(&cfg.CryptoKey, f.CryptoKey)
+	setIf(&cfg.TrustedSubnet, f.TrustedSubnet)
 }
 
 func applyServerEnv(cfg *ServerConfig, envCfg *env.ServerConfigEnv) {
@@ -136,5 +141,8 @@ func applyServerEnv(cfg *ServerConfig, envCfg *env.ServerConfigEnv) {
 	}
 	if envCfg.CryptoKey != nil && *envCfg.CryptoKey != "" {
 		cfg.CryptoKey = *envCfg.CryptoKey
+	}
+	if envCfg.TrustedSubnet != nil && *envCfg.TrustedSubnet != "" {
+		cfg.TrustedSubnet = *envCfg.TrustedSubnet
 	}
 }

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"testing"
 
 	"practice/internal/hash"
@@ -101,7 +102,7 @@ func newLoad(key string, acceptGzip bool) *load {
 	store.LoadAll(preset)
 
 	l := &load{
-		handler:    server.NewRouter(store, nullAuditor{}, nil, key, nil),
+		handler:    server.NewRouter(store, nullAuditor{}, nil, key, nil, netip.Prefix{}),
 		acceptGzip: acceptGzip,
 		paths:      make([]string, len(gaugeNames)),
 		updates:    make([][]byte, len(gaugeNames)),

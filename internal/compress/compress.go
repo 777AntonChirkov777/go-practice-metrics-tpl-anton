@@ -38,35 +38,37 @@ func hasGzipBody(r *http.Request) bool {
 	return strings.Contains(r.Header.Get("Content-Encoding"), "gzip")
 }
 
-func Middleware(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		// Входящее сжатое тело: подменяем r.Body распакованным потоком.
-		if hasGzipBody(r) {
-			cr, err := newCompressReader(r.Body)
-			if err != nil {
-				// Заголовок обещал gzip, а поток не разжимается — это 400.
-				http.Error(w, "invalid gzip body", http.StatusBadRequest)
-				return
+func Middleware(fail func(http.ResponseWriter, string, int)) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			// Входящее сжатое тело: подменяем r.Body распакованным потоком.
+			if hasGzipBody(r) {
+				cr, err := newCompressReader(r.Body)
+				if err != nil {
+					// Заголовок обещал gzip, а поток не разжимается — это 400.
+					fail(w, "invalid gzip body", http.StatusBadRequest)
+					return
+				}
+				r.Body = cr
+				defer cr.Close()
+				// Заголовок больше не соответствует телу; снимаем, чтобы ниже
+				// по стеку никто не попытался распаковать поток повторно.
+				r.Header.Del("Content-Encoding")
 			}
-			r.Body = cr
-			defer cr.Close()
-			// Заголовок больше не соответствует телу; снимаем, чтобы ниже
-			// по стеку никто не попытался распаковать поток повторно.
-			r.Header.Del("Content-Encoding")
-		}
 
-		// Исходящее сжатие подключаем только когда клиент его поддерживает.
-		// Иначе отдаём w без обёртки — поведение байт-в-байт как раньше.
-		ow := w
-		if supportsGzip(r) {
-			cw := newCompressWriter(w)
-			ow = cw
-			// Close дописывает gzip-трейлер уже после хендлера.
-			defer cw.Close()
-		}
+			// Исходящее сжатие подключаем только когда клиент его поддерживает.
+			// Иначе отдаём w без обёртки — поведение байт-в-байт как раньше.
+			ow := w
+			if supportsGzip(r) {
+				cw := newCompressWriter(w)
+				ow = cw
+				// Close дописывает gzip-трейлер уже после хендлера.
+				defer cw.Close()
+			}
 
-		next.ServeHTTP(ow, r)
-	})
+			next.ServeHTTP(ow, r)
+		})
+	}
 }
 
 // compressWriter откладывает решение о сжатии до момента, когда становится

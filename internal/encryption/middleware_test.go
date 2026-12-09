@@ -38,7 +38,7 @@ func recordingHandler(seen *seenRequest) http.Handler {
 func serve(priv *rsa.PrivateKey, req *http.Request) (*httptest.ResponseRecorder, *seenRequest) {
 	seen := &seenRequest{}
 	rec := httptest.NewRecorder()
-	Middleware(priv)(recordingHandler(seen)).ServeHTTP(rec, req)
+	Middleware(priv, http.Error)(recordingHandler(seen)).ServeHTTP(rec, req)
 	return rec, seen
 }
 

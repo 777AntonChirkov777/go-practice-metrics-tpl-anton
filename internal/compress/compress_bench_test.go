@@ -39,7 +39,7 @@ func benchBodyReader() http.Handler {
 }
 
 func BenchmarkMiddlewareCompressedResponse(b *testing.B) {
-	h := Middleware(http.HandlerFunc(jsonHandler))
+	h := Middleware(http.Error)(http.HandlerFunc(jsonHandler))
 
 	b.ReportAllocs()
 	b.ResetTimer()
@@ -57,7 +57,7 @@ func BenchmarkMiddlewareCompressedResponse(b *testing.B) {
 }
 
 func BenchmarkMiddlewareCompressedRequest(b *testing.B) {
-	h := Middleware(benchBodyReader())
+	h := Middleware(http.Error)(benchBodyReader())
 
 	b.ReportAllocs()
 	b.ResetTimer()
@@ -77,7 +77,7 @@ func BenchmarkMiddlewareCompressedRequest(b *testing.B) {
 }
 
 func BenchmarkMiddlewarePassThrough(b *testing.B) {
-	h := Middleware(benchBodyReader())
+	h := Middleware(http.Error)(benchBodyReader())
 
 	b.ReportAllocs()
 	b.ResetTimer()

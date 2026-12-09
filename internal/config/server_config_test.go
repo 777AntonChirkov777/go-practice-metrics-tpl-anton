@@ -6,7 +6,7 @@ import (
 	"time"
 )
 
-var serverEnvKeys = []string{"ADDRESS", "STORE_INTERVAL", "FILE_STORAGE_PATH", "RESTORE", "DATABASE_DSN", "KEY", "AUDIT_FILE", "AUDIT_URL", "CRYPTO_KEY", "CONFIG"}
+var serverEnvKeys = []string{"ADDRESS", "STORE_INTERVAL", "FILE_STORAGE_PATH", "RESTORE", "DATABASE_DSN", "KEY", "AUDIT_FILE", "AUDIT_URL", "CRYPTO_KEY", "TRUSTED_SUBNET", "CONFIG"}
 
 func resetServerEnv(t *testing.T) {
 	t.Helper()
@@ -368,3 +368,37 @@ func TestGetServerConfig_NoCryptoKey(t *testing.T) {
 		t.Errorf("CryptoKey = %q, want empty", cfg.CryptoKey)
 	}
 }
+
+func TestGetServerConfig_TrustedSubnet(t *testing.T) {
+	tests := []struct {
+		name string
+		args []string
+		env  *string
+		want string
+	}{
+		{name: "not configured", want: ""},
+		{name: "flag", args: []string{"-t=10.0.0.0/8"}, want: "10.0.0.0/8"},
+		{name: "env only", env: ptr("192.168.0.0/16"), want: "192.168.0.0/16"},
+		{name: "env overrides flag", args: []string{"-t=10.0.0.0/8"}, env: ptr("192.168.0.0/16"), want: "192.168.0.0/16"},
+		{name: "empty env keeps flag", args: []string{"-t=10.0.0.0/8"}, env: ptr(""), want: "10.0.0.0/8"},
+		{name: "value is not validated here", args: []string{"-t=abc"}, want: "abc"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			resetServerEnv(t)
+			if tt.env != nil {
+				t.Setenv("TRUSTED_SUBNET", *tt.env)
+			}
+
+			cfg, err := GetServerConfig(tt.args)
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if cfg.TrustedSubnet != tt.want {
+				t.Errorf("TrustedSubnet = %q, want %q", cfg.TrustedSubnet, tt.want)
+			}
+		})
+	}
+}
+
+func ptr(s string) *string { return &s }

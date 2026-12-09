@@ -10,18 +10,18 @@ import (
 
 const maxBodyBytes = 4 << 20
 
-func Middleware(priv *rsa.PrivateKey) func(http.Handler) http.Handler {
+func Middleware(priv *rsa.PrivateKey, fail func(http.ResponseWriter, string, int)) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(res http.ResponseWriter, req *http.Request) {
 			if len(req.Header.Values(Header)) > 0 {
-				if decryptRequest(res, req, priv) {
+				if decryptRequest(res, req, priv, fail) {
 					next.ServeHTTP(res, req)
 				}
 				return
 			}
 
 			if priv != nil && !bodyIsEmpty(req) {
-				http.Error(res, "encrypted request body required", http.StatusBadRequest)
+				fail(res, "encrypted request body required", http.StatusBadRequest)
 				return
 			}
 
@@ -30,26 +30,26 @@ func Middleware(priv *rsa.PrivateKey) func(http.Handler) http.Handler {
 	}
 }
 
-func decryptRequest(res http.ResponseWriter, req *http.Request, priv *rsa.PrivateKey) bool {
+func decryptRequest(res http.ResponseWriter, req *http.Request, priv *rsa.PrivateKey, fail func(http.ResponseWriter, string, int)) bool {
 	if req.Header.Get(Header) != Scheme {
-		http.Error(res, "unsupported encryption scheme", http.StatusBadRequest)
+		fail(res, "unsupported encryption scheme", http.StatusBadRequest)
 		return false
 	}
 
 	if priv == nil {
-		http.Error(res, "encryption is not configured", http.StatusBadRequest)
+		fail(res, "encryption is not configured", http.StatusBadRequest)
 		return false
 	}
 
 	data, err := io.ReadAll(http.MaxBytesReader(res, req.Body, maxBodyBytes))
 	if err != nil {
-		http.Error(res, "cannot read request body", http.StatusBadRequest)
+		fail(res, "cannot read request body", http.StatusBadRequest)
 		return false
 	}
 
 	plain, err := Decrypt(priv, data)
 	if err != nil {
-		http.Error(res, "cannot decrypt request body", http.StatusBadRequest)
+		fail(res, "cannot decrypt request body", http.StatusBadRequest)
 		return false
 	}
 

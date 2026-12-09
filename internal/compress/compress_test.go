@@ -21,7 +21,7 @@ func jsonHandler(res http.ResponseWriter, _ *http.Request) {
 }
 
 func TestMiddlewareCompressesJSONWhenClientAcceptsGzip(t *testing.T) {
-	h := Middleware(http.HandlerFunc(jsonHandler))
+	h := Middleware(http.Error)(http.HandlerFunc(jsonHandler))
 
 	req := httptest.NewRequest(http.MethodPost, "/value/", nil)
 	req.Header.Set("Accept-Encoding", "gzip")
@@ -43,7 +43,7 @@ func TestMiddlewareCompressesJSONWhenClientAcceptsGzip(t *testing.T) {
 }
 
 func TestMiddlewareCompressesHTML(t *testing.T) {
-	h := Middleware(http.HandlerFunc(func(res http.ResponseWriter, _ *http.Request) {
+	h := Middleware(http.Error)(http.HandlerFunc(func(res http.ResponseWriter, _ *http.Request) {
 		res.Header().Set("Content-Type", "text/html; charset=utf-8")
 		res.WriteHeader(http.StatusOK)
 		res.Write([]byte("<html><body>metrics</body></html>"))
@@ -67,7 +67,7 @@ func TestMiddlewareCompressesHTML(t *testing.T) {
 }
 
 func TestMiddlewareLeavesBodyPlainWhenClientLacksGzip(t *testing.T) {
-	h := Middleware(http.HandlerFunc(jsonHandler))
+	h := Middleware(http.Error)(http.HandlerFunc(jsonHandler))
 
 	// Заголовка Accept-Encoding нет — сжимать нельзя.
 	req := httptest.NewRequest(http.MethodPost, "/value/", nil)
@@ -84,7 +84,7 @@ func TestMiddlewareLeavesBodyPlainWhenClientLacksGzip(t *testing.T) {
 
 func TestMiddlewareSkipsNonCompressibleContentType(t *testing.T) {
 	// text/plain (его ставит http.Error) сжимать по заданию не нужно.
-	h := Middleware(http.HandlerFunc(func(res http.ResponseWriter, _ *http.Request) {
+	h := Middleware(http.Error)(http.HandlerFunc(func(res http.ResponseWriter, _ *http.Request) {
 		http.Error(res, "metric not found", http.StatusNotFound)
 	}))
 
@@ -112,7 +112,7 @@ func TestMiddlewareDecompressesRequestBody(t *testing.T) {
 	require.NoError(t, zw.Close())
 
 	var seen string
-	h := Middleware(http.HandlerFunc(func(res http.ResponseWriter, req *http.Request) {
+	h := Middleware(http.Error)(http.HandlerFunc(func(res http.ResponseWriter, req *http.Request) {
 		// Хендлер обязан увидеть уже распакованный поток.
 		b, err := io.ReadAll(req.Body)
 		require.NoError(t, err)
@@ -134,7 +134,7 @@ func TestMiddlewareRejectsInvalidGzipBody(t *testing.T) {
 	// Заголовок обещает gzip, а тело — не gzip: должен быть 400,
 	// хендлер вызываться не должен.
 	called := false
-	h := Middleware(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+	h := Middleware(http.Error)(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
 		called = true
 	}))
 
@@ -150,7 +150,7 @@ func TestMiddlewareRejectsInvalidGzipBody(t *testing.T) {
 func TestMiddlewareRoundTripThroughServer(t *testing.T) {
 	// Полный круг: сжатый запрос -> распаковка -> эхо -> сжатый ответ,
 	// прочитанный через реальный net/http.
-	srv := httptest.NewServer(Middleware(http.HandlerFunc(func(res http.ResponseWriter, req *http.Request) {
+	srv := httptest.NewServer(Middleware(http.Error)(http.HandlerFunc(func(res http.ResponseWriter, req *http.Request) {
 		body, _ := io.ReadAll(req.Body)
 		res.Header().Set("Content-Type", "application/json")
 		res.WriteHeader(http.StatusOK)

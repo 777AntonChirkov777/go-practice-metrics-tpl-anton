@@ -21,6 +21,7 @@ import (
 	"practice/internal/logger"
 	"practice/internal/model"
 	"practice/internal/retry"
+	"practice/internal/subnet"
 
 	"go.uber.org/zap"
 )
@@ -30,6 +31,7 @@ type Agent struct {
 	pollInterval   time.Duration
 	reportInterval time.Duration
 	serverURL      string
+	realIP         string
 	key            string
 	publicKey      *rsa.PublicKey
 	client         *http.Client
@@ -67,6 +69,7 @@ func NewAgent(pollInterval, reportInterval time.Duration, serverURL, key string,
 		pollInterval:   pollInterval,
 		reportInterval: reportInterval,
 		serverURL:      serverURL,
+		realIP:         resolveRealIP(serverURL),
 		key:            key,
 		publicKey:      publicKey,
 		client:         &http.Client{Timeout: 5 * time.Second},
@@ -231,6 +234,9 @@ func (a *Agent) postBatch(ctx context.Context, url string, body []byte, sign str
 	}
 	if sign != "" {
 		req.Header.Set(hash.Header, sign)
+	}
+	if a.realIP != "" {
+		req.Header.Set(subnet.Header, a.realIP)
 	}
 
 	resp, err := a.client.Do(req)

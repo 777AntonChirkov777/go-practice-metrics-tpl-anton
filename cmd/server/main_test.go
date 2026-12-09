@@ -99,3 +99,39 @@ func TestMissingConfigFileStopsServer(t *testing.T) {
 	assert.Contains(t, stderr.String(), "error configuration")
 	assert.Contains(t, stderr.String(), missing)
 }
+
+func TestInvalidTrustedSubnetStopsServer(t *testing.T) {
+	bin := buildBinary(t)
+
+	tests := []struct {
+		name  string
+		args  []string
+		env   string
+		value string
+	}{
+		{name: "address without mask via flag", args: []string{"-t=10.0.0.5"}, value: "10.0.0.5"},
+		{name: "prefix out of range via flag", args: []string{"-t=10.0.0.0/33"}, value: "10.0.0.0/33"},
+		{name: "garbage via env", env: "abc", value: "abc"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+			defer cancel()
+
+			var stderr bytes.Buffer
+			args := append([]string{"-a=localhost:0", "-f="}, tt.args...)
+			cmd := exec.CommandContext(ctx, bin, args...)
+			cmd.Env = append(os.Environ(), "TRUSTED_SUBNET="+tt.env, "CONFIG=", "CRYPTO_KEY=", "DATABASE_DSN=", "AUDIT_FILE=", "AUDIT_URL=")
+			cmd.Stderr = &stderr
+
+			err := cmd.Run()
+
+			var exitErr *exec.ExitError
+			require.ErrorAs(t, err, &exitErr)
+			assert.Equal(t, 1, exitErr.ExitCode())
+			assert.Contains(t, stderr.String(), "trusted subnet")
+			assert.Contains(t, stderr.String(), tt.value)
+		})
+	}
+}
