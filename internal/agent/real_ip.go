@@ -15,7 +15,15 @@ import (
 const routeLookupTimeout = time.Second
 
 func resolveRealIP(serverURL string) string {
-	ip, routeErr := routeIP(serverURL)
+	return detectRealIP(serverURL, routeIP)
+}
+
+func resolveGRPCRealIP(address string) string {
+	return detectRealIP(address, routeIPTo)
+}
+
+func detectRealIP(server string, route func(string) (string, error)) string {
+	ip, routeErr := route(server)
 	if routeErr == nil {
 		return ip
 	}
@@ -25,8 +33,8 @@ func resolveRealIP(serverURL string) string {
 		return ip
 	}
 
-	logger.Log.Info("agent host ip not detected, X-Real-IP header is not sent",
-		zap.String("server_url", serverURL),
+	logger.Log.Info("agent host ip not detected, X-Real-IP is not sent",
+		zap.String("server", server),
 		zap.Error(errors.Join(routeErr, ifaceErr)))
 	return ""
 }
@@ -42,8 +50,12 @@ func routeIP(serverURL string) (string, error) {
 		port = "80"
 	}
 
+	return routeIPTo(net.JoinHostPort(u.Hostname(), port))
+}
+
+func routeIPTo(target string) (string, error) {
 	d := net.Dialer{Timeout: routeLookupTimeout}
-	conn, err := d.Dial("udp", net.JoinHostPort(u.Hostname(), port))
+	conn, err := d.Dial("udp", target)
 	if err != nil {
 		return "", err
 	}
@@ -51,7 +63,7 @@ func routeIP(serverURL string) (string, error) {
 
 	addr, ok := conn.LocalAddr().(*net.UDPAddr)
 	if !ok || addr.IP == nil || addr.IP.IsUnspecified() {
-		return "", fmt.Errorf("не удалось определить локальный адрес маршрута к %s", u.Host)
+		return "", fmt.Errorf("не удалось определить локальный адрес маршрута к %s", target)
 	}
 	return addr.IP.String(), nil
 }

@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -134,4 +135,30 @@ func TestInvalidTrustedSubnetStopsServer(t *testing.T) {
 			assert.Contains(t, stderr.String(), tt.value)
 		})
 	}
+}
+
+func TestBusyGRPCAddressStopsServer(t *testing.T) {
+	bin := buildBinary(t)
+
+	busy, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	defer busy.Close()
+
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+
+	var stdout, stderr bytes.Buffer
+	cmd := exec.CommandContext(ctx, bin, "-a=127.0.0.1:"+freePort(t), "-f=", "-grpc-address="+busy.Addr().String())
+	cmd.Env = append(os.Environ(), "ADDRESS=", "GRPC_ADDRESS=", "CONFIG=", "CRYPTO_KEY=", "DATABASE_DSN=", "AUDIT_FILE=", "AUDIT_URL=", "TRUSTED_SUBNET=")
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+
+	err = cmd.Run()
+
+	var exitErr *exec.ExitError
+	require.ErrorAs(t, err, &exitErr)
+	assert.Equal(t, 1, exitErr.ExitCode())
+	assert.Contains(t, stderr.String(), "grpc")
+	assert.Contains(t, stderr.String(), busy.Addr().String())
+	assert.NotContains(t, stdout.String(), "server started")
 }

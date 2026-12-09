@@ -77,7 +77,7 @@ func (a *Agent) runWorker(ctx context.Context) {
 			if !ok {
 				return
 			}
-			if err := a.sendBatch(ctx, batch); err == nil || a.runCtx.Err() == nil {
+			if err := a.send(ctx, batch); err == nil || a.runCtx.Err() == nil {
 				a.undelivered.Add(-1)
 			}
 		case <-ctx.Done():

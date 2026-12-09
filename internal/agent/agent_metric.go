@@ -20,6 +20,7 @@ import (
 	"practice/internal/hash"
 	"practice/internal/logger"
 	"practice/internal/model"
+	pb "practice/internal/proto"
 	"practice/internal/retry"
 	"practice/internal/subnet"
 
@@ -50,6 +51,10 @@ type Agent struct {
 	sendCtx        context.Context
 	sendCancel     context.CancelFunc
 	undelivered    atomic.Int64
+	send           func(context.Context, []model.Metrics) error
+	grpcClient     pb.MetricsClient
+	grpcAddress    string
+	grpcTimeout    time.Duration
 }
 
 // ErrReportsDropped сообщает, что при остановке агента часть снимков метрик
@@ -57,11 +62,11 @@ type Agent struct {
 var ErrReportsDropped = errors.New("undelivered reports dropped on shutdown")
 
 // NewAgent создает новый экземпляр агента.
-func NewAgent(pollInterval, reportInterval time.Duration, serverURL, key string, rateLimit int, publicKey *rsa.PublicKey) *Agent {
+func NewAgent(pollInterval, reportInterval time.Duration, serverURL, key string, rateLimit int, publicKey *rsa.PublicKey, opts ...Option) *Agent {
 	runCtx, stopRun := context.WithCancel(context.Background())
 	sendCtx, sendCancel := context.WithCancel(context.Background())
 
-	return &Agent{
+	a := &Agent{
 		runCtx:         runCtx,
 		stopRun:        stopRun,
 		sendCtx:        sendCtx,
@@ -69,7 +74,6 @@ func NewAgent(pollInterval, reportInterval time.Duration, serverURL, key string,
 		pollInterval:   pollInterval,
 		reportInterval: reportInterval,
 		serverURL:      serverURL,
-		realIP:         resolveRealIP(serverURL),
 		key:            key,
 		publicKey:      publicKey,
 		client:         &http.Client{Timeout: 5 * time.Second},
@@ -77,7 +81,19 @@ func NewAgent(pollInterval, reportInterval time.Duration, serverURL, key string,
 		rateLimit:      rateLimit,
 		jobs:           make(chan []model.Metrics, rateLimit),
 		gauges:         make(map[string]float64),
+		grpcTimeout:    defaultGRPCTimeout,
 	}
+	a.send = a.sendBatch
+
+	for _, opt := range opts {
+		opt(a)
+	}
+
+	if a.grpcClient == nil {
+		a.realIP = resolveRealIP(serverURL)
+	}
+
+	return a
 }
 
 // CollectMetrics обновляет все метрики (gauge и counter) из пакета runtime,

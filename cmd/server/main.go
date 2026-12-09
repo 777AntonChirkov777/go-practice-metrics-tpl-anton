@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"practice/internal/audit"
@@ -19,6 +20,7 @@ import (
 	"practice/internal/dbstore"
 	"practice/internal/encryption"
 	"practice/internal/filestore"
+	"practice/internal/grpcserver"
 	"practice/internal/handler"
 	"practice/internal/logger"
 	"practice/internal/server"
@@ -28,6 +30,7 @@ import (
 	"practice/migrations"
 
 	"go.uber.org/zap"
+	"google.golang.org/grpc"
 )
 
 const (
@@ -75,6 +78,19 @@ func run() error {
 		return fmt.Errorf("error trusted subnet: %w", err)
 	}
 
+	var grpcLis net.Listener
+	if cfg.GRPCAddress != "" {
+		grpcLis, err = net.Listen("tcp", cfg.GRPCAddress)
+		if err != nil {
+			return fmt.Errorf("error grpc listen: %w", err)
+		}
+		defer grpcLis.Close()
+
+		if cfg.Key != "" || cfg.CryptoKey != "" {
+			logger.Log.Info("key and crypto-key are not applied to gRPC")
+		}
+	}
+
 	ctx, stop := shutdown.NotifyContext(context.Background())
 	defer stop()
 
@@ -104,15 +120,26 @@ func run() error {
 	}
 	srv := &http.Server{Addr: ":" + port, Handler: r}
 
-	errCh := make(chan error, 1)
+	errCh := make(chan error, 2)
 	go func() {
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			errCh <- err
 		}
 	}()
 
+	var grpcSrv *grpc.Server
+	if grpcLis != nil {
+		grpcSrv = grpcserver.New(metricStore, auditor, trustedSubnet)
+		go func() {
+			if err := grpcSrv.Serve(grpcLis); err != nil {
+				errCh <- err
+			}
+		}()
+	}
+
 	logger.Log.Info("server started",
 		zap.String("address", cfg.Address),
+		zap.String("grpc_address", cfg.GRPCAddress),
 		zap.Bool("encryption", privateKey != nil),
 		zap.String("trusted_subnet", cfg.TrustedSubnet))
 
@@ -129,14 +156,37 @@ func run() error {
 
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
 	defer cancel()
-	if err := srv.Shutdown(shutdownCtx); err != nil {
-		logger.Log.Info("graceful shutdown error", zap.Error(err))
+
+	var stopping sync.WaitGroup
+	stopping.Go(func() {
+		if err := srv.Shutdown(shutdownCtx); err != nil {
+			logger.Log.Info("graceful shutdown error", zap.Error(err))
+		}
+	})
+	if grpcSrv != nil {
+		stopping.Go(func() { stopGRPC(shutdownCtx, grpcSrv) })
 	}
+	stopping.Wait()
 
 	onShutdown()
 	auditor.Close()
 
 	return runErr
+}
+
+func stopGRPC(ctx context.Context, srv *grpc.Server) {
+	done := make(chan struct{})
+	go func() {
+		srv.GracefulStop()
+		close(done)
+	}()
+
+	select {
+	case <-done:
+	case <-ctx.Done():
+		logger.Log.Info("grpc graceful stop timed out", zap.Error(ctx.Err()))
+		go srv.Stop()
+	}
 }
 
 func buildAuditor(cfg *config.ServerConfig) (*audit.Notifier, error) {

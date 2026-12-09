@@ -15,6 +15,7 @@ type AgentConfigFlag struct {
 	Key            string
 	RateLimit      int
 	CryptoKey      string
+	GRPCAddress    string
 	ConfigPath     string
 	explicit
 }
@@ -32,9 +33,10 @@ func ParseAgentFlags(args []string) (*AgentConfigFlag, error) {
 	fs.StringVar(&cfg.Key, "k", "", "ключ подписи HashSHA256")
 	fs.IntVar(&cfg.RateLimit, "l", 1, "предел одновременно исходящих запросов к серверу")
 	fs.StringVar(&cfg.CryptoKey, "crypto-key", "", "путь до файла с публичным ключом шифрования")
+	fs.StringVar(&cfg.GRPCAddress, "grpc-address", "", "адрес gRPC-сервера host:port (пусто — отправка по HTTP)")
 	configPathVar(fs, &cfg.ConfigPath)
 	fs.Usage = func() {
-		fmt.Fprintf(os.Stderr, "Агент: %s -a=<адрес> -r=<сек> -p=<сек> -k=<ключ> -l=<число> -crypto-key=<путь> -c=<путь>\n", os.Args[0])
+		fmt.Fprintf(os.Stderr, "Агент: %s -a=<адрес> -r=<сек> -p=<сек> -k=<ключ> -l=<число> -crypto-key=<путь> -grpc-address=<адрес> -c=<путь>\n", os.Args[0])
 		fs.PrintDefaults()
 	}
 

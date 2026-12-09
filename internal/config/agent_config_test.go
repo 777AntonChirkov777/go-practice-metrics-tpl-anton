@@ -20,6 +20,7 @@ func clearAgentEnv(t *testing.T) {
 	t.Setenv("KEY", "")
 	t.Setenv("RATE_LIMIT", "")
 	t.Setenv("CRYPTO_KEY", "")
+	t.Setenv("GRPC_ADDRESS", "")
 	t.Setenv("CONFIG", "")
 }
 

@@ -17,6 +17,7 @@ type ServerConfigFile struct {
 	AuditFile     *string   `json:"audit_file"`
 	AuditURL      *string   `json:"audit_url"`
 	TrustedSubnet *string   `json:"trusted_subnet"`
+	GRPCAddress   *string   `json:"grpc_address"`
 }
 
 func LoadServerConfig(path string) (*ServerConfigFile, error) {

@@ -15,6 +15,7 @@ import (
 	"practice/internal/shutdown"
 
 	"go.uber.org/zap"
+	"google.golang.org/grpc"
 )
 
 const shutdownTimeout = 10 * time.Second
@@ -50,6 +51,23 @@ func main() {
 		}
 	}
 
+	transport, serverAddress := "http", acfg.Address
+	var opts []agent.Option
+	var grpcConn *grpc.ClientConn
+	if acfg.GRPCAddress != "" {
+		grpcConn, err = agent.NewGRPCConn(acfg.GRPCAddress)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "ошибка gRPC-соединения: %v\n", err)
+			os.Exit(1)
+		}
+		opts = append(opts, agent.WithGRPC(grpcConn, acfg.GRPCAddress))
+		transport, serverAddress = "grpc", acfg.GRPCAddress
+
+		if acfg.Key != "" || acfg.CryptoKey != "" {
+			logger.Log.Info("key and crypto-key are not applied to gRPC")
+		}
+	}
+
 	ctx, stop := shutdown.NotifyContext(context.Background())
 	defer stop()
 
@@ -60,16 +78,18 @@ func main() {
 		acfg.Key,
 		acfg.RateLimit,
 		publicKey,
+		opts...,
 	)
 
 	agent.Start(ctx)
 
 	logger.Log.Info("agent started",
-		zap.String("server_address", acfg.Address),
+		zap.String("transport", transport),
+		zap.String("server_address", serverAddress),
 		zap.Duration("report_interval", acfg.ReportInterval),
 		zap.Duration("poll_interval", acfg.PollInterval),
-		zap.Bool("signing", acfg.Key != ""),
-		zap.Bool("encryption", publicKey != nil),
+		zap.Bool("signing", acfg.Key != "" && grpcConn == nil),
+		zap.Bool("encryption", publicKey != nil && grpcConn == nil),
 		zap.Int("rate_limit", acfg.RateLimit),
 	)
 
@@ -83,6 +103,12 @@ func main() {
 
 	if err := agent.Shutdown(shutdownCtx); err != nil {
 		logger.Log.Info("agent shutdown incomplete", zap.Error(err))
+	}
+
+	if grpcConn != nil {
+		if err := grpcConn.Close(); err != nil {
+			logger.Log.Info("grpc connection close failed", zap.Error(err))
+		}
 	}
 
 	logger.Log.Info("agent stopped")
