@@ -29,6 +29,7 @@ type blockingStore struct {
 	storage.MetricStorage
 	ignoreCancel bool
 	entered      chan struct{}
+	exited       chan struct{}
 	release      chan struct{}
 	releaseOnce  sync.Once
 }
@@ -38,12 +39,14 @@ func newBlockingStore(ignoreCancel bool) *blockingStore {
 		MetricStorage: storage.NewMemStorage(),
 		ignoreCancel:  ignoreCancel,
 		entered:       make(chan struct{}),
+		exited:        make(chan struct{}),
 		release:       make(chan struct{}),
 	}
 }
 
 func (s *blockingStore) SaveBatch(ctx context.Context, metrics []*model.Metric) error {
 	close(s.entered)
+	defer close(s.exited)
 	if s.ignoreCancel {
 		<-s.release
 	} else {
@@ -98,7 +101,7 @@ func TestStopGRPCWaitsForInFlightCall(t *testing.T) {
 
 	stopped := make(chan struct{})
 	go func() {
-		stopGRPC(ctx, srv)
+		stopGRPC(ctx, srv, time.Second)
 		close(stopped)
 	}()
 
@@ -135,7 +138,7 @@ func TestStopGRPCDoesNotOutliveDeadline(t *testing.T) {
 
 	stopped := make(chan struct{})
 	go func() {
-		stopGRPC(ctx, srv)
+		stopGRPC(ctx, srv, 100*time.Millisecond)
 		close(stopped)
 	}()
 
@@ -145,5 +148,26 @@ func TestStopGRPCDoesNotOutliveDeadline(t *testing.T) {
 		t.Fatal("stopGRPC держит остановку дольше срока из-за обработчика, игнорирующего отмену")
 	}
 
+	require.Error(t, <-result)
+}
+
+func TestStopGRPCWaitsForCancelledHandler(t *testing.T) {
+	store := newBlockingStore(false)
+	defer store.unblock()
+	srv, client := startStoppableServer(t, store)
+
+	result := callInBackground(client)
+	<-store.entered
+
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+
+	stopGRPC(ctx, srv, time.Second)
+
+	select {
+	case <-store.exited:
+	default:
+		t.Fatal("stopGRPC вернулся, пока прерванный обработчик ещё обращается к хранилищу")
+	}
 	require.Error(t, <-result)
 }

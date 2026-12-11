@@ -36,6 +36,8 @@ import (
 const (
 	dbStartupTimeout = 2 * time.Second
 	shutdownTimeout  = 5 * time.Second
+
+	handlersDrainTimeout = time.Second
 )
 
 var (
@@ -118,11 +120,11 @@ func run() error {
 		// Фоллбэк, если адрес передан без хоста (например, ":8080") или нестандартно.
 		port = strings.TrimPrefix(cfg.Address, ":")
 	}
-	srv := &http.Server{Addr: ":" + port, Handler: r}
+	httpSrv := newDrainableHTTP(":"+port, r)
 
 	errCh := make(chan error, 2)
 	go func() {
-		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		if err := httpSrv.srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			errCh <- err
 		}
 	}()
@@ -158,13 +160,9 @@ func run() error {
 	defer cancel()
 
 	var stopping sync.WaitGroup
-	stopping.Go(func() {
-		if err := srv.Shutdown(shutdownCtx); err != nil {
-			logger.Log.Info("graceful shutdown error", zap.Error(err))
-		}
-	})
+	stopping.Go(func() { httpSrv.stop(shutdownCtx, handlersDrainTimeout) })
 	if grpcSrv != nil {
-		stopping.Go(func() { stopGRPC(shutdownCtx, grpcSrv) })
+		stopping.Go(func() { stopGRPC(shutdownCtx, grpcSrv, handlersDrainTimeout) })
 	}
 	stopping.Wait()
 
@@ -174,7 +172,7 @@ func run() error {
 	return runErr
 }
 
-func stopGRPC(ctx context.Context, srv *grpc.Server) {
+func stopGRPC(ctx context.Context, srv *grpc.Server, drain time.Duration) {
 	done := make(chan struct{})
 	go func() {
 		srv.GracefulStop()
@@ -183,9 +181,18 @@ func stopGRPC(ctx context.Context, srv *grpc.Server) {
 
 	select {
 	case <-done:
+		return
 	case <-ctx.Done():
 		logger.Log.Info("grpc graceful stop timed out", zap.Error(ctx.Err()))
 		go srv.Stop()
+	}
+
+	timer := time.NewTimer(drain)
+	defer timer.Stop()
+	select {
+	case <-done:
+	case <-timer.C:
+		logger.Log.Info("grpc handlers did not finish", zap.Duration("drain", drain))
 	}
 }
 
