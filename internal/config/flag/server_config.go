@@ -16,6 +16,7 @@ type ServerConfigFlag struct {
 	AuditURL        string
 	CryptoKey       string
 	TrustedSubnet   string
+	GRPCAddress     string
 	ConfigPath      string
 	explicit
 }
@@ -34,6 +35,7 @@ func ParseServerFlags(args []string) (*ServerConfigFlag, error) {
 	fs.StringVar(&cfg.AuditURL, "audit-url", "", "URL приёмника аудита (пусто — удалённый приёмник выключен)")
 	fs.StringVar(&cfg.CryptoKey, "crypto-key", "", "путь до файла с приватным ключом шифрования")
 	fs.StringVar(&cfg.TrustedSubnet, "t", "", "доверенная подсеть агентов в нотации CIDR (пусто — без ограничений)")
+	fs.StringVar(&cfg.GRPCAddress, "grpc-address", "", "адрес gRPC-сервера host:port (пусто — gRPC выключен)")
 	configPathVar(fs, &cfg.ConfigPath)
 
 	if err := fs.Parse(args); err != nil {

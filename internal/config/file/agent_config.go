@@ -13,6 +13,7 @@ type AgentConfigFile struct {
 	CryptoKey      *string   `json:"crypto_key"`
 	Key            *string   `json:"key"`
 	RateLimit      *int      `json:"rate_limit"`
+	GRPCAddress    *string   `json:"grpc_address"`
 }
 
 func LoadAgentConfig(path string) (*AgentConfigFile, error) {

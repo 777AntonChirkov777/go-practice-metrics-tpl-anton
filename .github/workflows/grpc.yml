@@ -1,0 +1,20 @@
+name: grpc
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+
+jobs:
+  grpc:
+    runs-on: ubuntu-latest
+    container: golang:1.26
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v5
+
+      - name: Test gRPC transport
+        run: |
+          go test -race -count=1 ./internal/grpcserver/... ./internal/subnet/... ./internal/logger/... ./internal/agent/... ./internal/config/... ./cmd/server/... ./cmd/agent/...

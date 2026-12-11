@@ -19,6 +19,7 @@ type AgentConfig struct {
 	Key            string
 	RateLimit      int `default:"1"`
 	CryptoKey      string
+	GRPCAddress    string
 }
 
 func GetAgentConfig(args []string) (*AgentConfig, error) {
@@ -92,6 +93,9 @@ func applyAgentFlags(cfg *AgentConfig, f *flag.AgentConfigFlag, pick func(name s
 	if pick("crypto-key") {
 		cfg.CryptoKey = f.CryptoKey
 	}
+	if pick("grpc-address") {
+		cfg.GRPCAddress = f.GRPCAddress
+	}
 }
 
 func applyAgentFile(cfg *AgentConfig, f *file.AgentConfigFile) {
@@ -105,6 +109,7 @@ func applyAgentFile(cfg *AgentConfig, f *file.AgentConfigFile) {
 	setIf(&cfg.Key, f.Key)
 	setIf(&cfg.RateLimit, f.RateLimit)
 	setIf(&cfg.CryptoKey, f.CryptoKey)
+	setIf(&cfg.GRPCAddress, f.GRPCAddress)
 }
 
 func applyAgentEnv(cfg *AgentConfig, envCfg *env.AgentConfigEnv) {
@@ -134,5 +139,8 @@ func applyAgentEnv(cfg *AgentConfig, envCfg *env.AgentConfigEnv) {
 	}
 	if envCfg.CryptoKey != "" {
 		cfg.CryptoKey = envCfg.CryptoKey
+	}
+	if envCfg.GRPCAddress != "" {
+		cfg.GRPCAddress = envCfg.GRPCAddress
 	}
 }

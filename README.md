@@ -130,6 +130,7 @@ openssl pkey -in private.pem -pubout -out public.pem
 | `audit_file` | строка | `-audit-file` | `AUDIT_FILE` |
 | `audit_url` | строка | `-audit-url` | `AUDIT_URL` |
 | `trusted_subnet` | строка (CIDR) | `-t` | `TRUSTED_SUBNET` |
+| `grpc_address` | строка | `-grpc-address` | `GRPC_ADDRESS` |
 
 Ключи файла агента:
 
@@ -141,6 +142,7 @@ openssl pkey -in private.pem -pubout -out public.pem
 | `crypto_key` | строка | `-crypto-key` | `CRYPTO_KEY` |
 | `key` | строка | `-k` | `KEY` |
 | `rate_limit` | целое число | `-l` | `RATE_LIMIT` |
+| `grpc_address` | строка | `-grpc-address` | `GRPC_ADDRESS` |
 
 Пример для сервера:
 
@@ -200,6 +202,43 @@ TRUSTED_SUBNET=192.168.0.0/16 ./cmd/server/server
 Значение должно быть именно CIDR: `10.0.0.5` без маски, `10.0.0.0/33` и прочие ошибки прерывают запуск сервера с кодом 1 и причиной в stderr. Адрес с битами хоста сводится к адресу сети: `192.168.1.5/24` означает `192.168.1.0/24`. Агент ответ 403 не повторяет.
 
 Заголовок `X-Real-IP` может подставить любой клиент. Подсеть отсекает агентов, которые сообщают адрес вне неё, а от подделки отправителя защищает только подпись `-k`: шифрование публичным ключом подлинность не подтверждает.
+
+## gRPC
+
+Кроме HTTP, агент и сервер умеют обмениваться метриками по gRPC. Контракт — [`api/proto/metrics.proto`](api/proto/metrics.proto): сервис `metrics.Metrics` с единственным методом `UpdateMetrics`, который принимает батч метрик.
+
+Адрес gRPC задаётся ключом файла `grpc_address`, флагом `-grpc-address` или переменной окружения `GRPC_ADDRESS`, у сервера и у агента одинаково. Старшинство источников общее для всех настроек. По умолчанию значение пустое.
+
+- Сервер с непустым адресом слушает gRPC ровно на нём, а HTTP продолжает работать на своём адресе как прежде. Если gRPC-адрес занят или некорректен, сервер не запускается и завершается с кодом 1. По сигналу HTTP и gRPC останавливаются одновременно, на обоих общие 5 секунд.
+- Агент с непустым адресом отправляет отчёты только по gRPC: один вызов `UpdateMetrics` на отчёт, сжатие gzip, тот же пул воркеров и те же паузы повторов 1s, 3s, 5s. Повторяются ответы `Unavailable`, `ResourceExhausted`, `Aborted`, `Internal` и истечение 5-секундного таймаута попытки. Остальные коды, в том числе `PermissionDenied` и `InvalidArgument`, не повторяются. С пустым адресом агент отправляет метрики по HTTP.
+
+```bash
+./cmd/server/server -a=localhost:8080 -grpc-address=localhost:3200 -t=127.0.0.0/8
+./cmd/agent/agent -grpc-address=localhost:3200
+```
+
+IP агента передаётся в метаданных `x-real-ip`. При заданной доверенной подсети сервер проверяет их в интерсепторе по тем же правилам, что заголовок `X-Real-IP`, и отвечает `PermissionDenied` до разбора батча. Батч проверяется целиком, как у `POST /updates/`: пустой `id`, неизвестный тип или `NaN`/`±Inf` в gauge дают `InvalidArgument`, и ничего не сохраняется.
+
+Подпись `-k` и шифрование `-crypto-key` действуют только на HTTP: gRPC-соединение идёт без TLS, без подписи и без шифрования, а сервер с приватным ключом принимает открытые вызовы gRPC. Если такие ключи заданы вместе с gRPC, сервер и агент пишут об этом в лог при старте. Значит, на gRPC подделку `x-real-ip` ничто не отсекает: доверенная подсеть здесь фильтрует только честных агентов.
+
+Сервис reflection не регистрируется, поэтому `grpcurl` нужен файл контракта:
+
+```bash
+grpcurl -plaintext -import-path api/proto -proto metrics.proto \
+  -H "x-real-ip: 127.0.0.1" \
+  -d '{"metrics":[{"id":"Alloc","type":"GAUGE","value":1},{"id":"PollCount","type":"COUNTER","delta":1}]}' \
+  localhost:3200 metrics.Metrics/UpdateMetrics
+```
+
+Код в `internal/proto` сгенерирован и хранится в репозитории. Перегенерация после правки контракта (нужны `protoc`, `protoc-gen-go` и `protoc-gen-go-grpc`), затем выравнивание импортов под проверку `fmt.yml`:
+
+```bash
+protoc -I api/proto \
+  --go_out=internal/proto --go_opt=paths=source_relative \
+  --go-grpc_out=internal/proto --go-grpc_opt=paths=source_relative \
+  metrics.proto
+go run golang.org/x/tools/cmd/goimports@v0.52.0 -local practice -w internal/proto
+```
 
 ## Запуск автотестов
 

@@ -21,6 +21,7 @@ type ServerConfig struct {
 	AuditURL        string
 	CryptoKey       string
 	TrustedSubnet   string
+	GRPCAddress     string
 }
 
 func GetServerConfig(args []string) (*ServerConfig, error) {
@@ -96,6 +97,9 @@ func applyServerFlags(cfg *ServerConfig, f *flag.ServerConfigFlag, pick func(nam
 	if pick("t") {
 		cfg.TrustedSubnet = f.TrustedSubnet
 	}
+	if pick("grpc-address") {
+		cfg.GRPCAddress = f.GRPCAddress
+	}
 }
 
 func applyServerFile(cfg *ServerConfig, f *file.ServerConfigFile) {
@@ -111,6 +115,7 @@ func applyServerFile(cfg *ServerConfig, f *file.ServerConfigFile) {
 	setIf(&cfg.AuditURL, f.AuditURL)
 	setIf(&cfg.CryptoKey, f.CryptoKey)
 	setIf(&cfg.TrustedSubnet, f.TrustedSubnet)
+	setIf(&cfg.GRPCAddress, f.GRPCAddress)
 }
 
 func applyServerEnv(cfg *ServerConfig, envCfg *env.ServerConfigEnv) {
@@ -144,5 +149,8 @@ func applyServerEnv(cfg *ServerConfig, envCfg *env.ServerConfigEnv) {
 	}
 	if envCfg.TrustedSubnet != nil && *envCfg.TrustedSubnet != "" {
 		cfg.TrustedSubnet = *envCfg.TrustedSubnet
+	}
+	if envCfg.GRPCAddress != nil && *envCfg.GRPCAddress != "" {
+		cfg.GRPCAddress = *envCfg.GRPCAddress
 	}
 }
